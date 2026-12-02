@@ -61,7 +61,7 @@ const ISO_INSTANT_PATTERN = '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.
 const isoInstantPattern = new RegExp(ISO_INSTANT_PATTERN);
 const activeParseRequests = new Map<string, AbortController>();
 const planIrEndpointWarmth = new PlanIrEndpointWarmth(config.temporalPlanIrEndpoint, config.temporalPlanIrWarmup);
-const PLAN_IR_WARMING_WARNING = 'Plan-IR endpoint is warming up; used deterministic parsing with LLM fallback when configured.';
+const PLAN_IR_WARMING_WARNING = 'Plan-IR endpoint is warming up. Used basic parsing.';
 
 const CORS_ORIGINS = ['http://localhost:1420', 'tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost'];
 
@@ -409,7 +409,7 @@ server.post('/parse/warm', async (_request, reply) => {
 });
 
 /**
- * Parse endpoint with OpenAI + chrono-node fallback
+ * Parse time expressions with basic parsing and the optional Plan-IR endpoint.
  */
 server.post<{ Body: ParseRequest }>('/parse', {
   schema: {
@@ -602,7 +602,8 @@ server.post<{ Body: ParseVerificationRequest }>('/parse/verify', {
     generationId,
     decision: 'uncertain',
     confidence: 0,
-    reasonCodes: ['semantic_verification_unavailable'],
+    // Shipped overlays use this code to keep an already displayed timestamp.
+    reasonCodes: ['missing_openai_api_key'],
     explanation: 'The parser API no longer performs separate semantic verification.',
   };
 });

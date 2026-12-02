@@ -217,7 +217,9 @@ async function main() {
           signal: AbortSignal.timeout(10_000),
         });
         assert.equal(verification.status, 200);
-        assert.equal((await verification.json()).decision, 'uncertain', 'keep the verification response compatible with older overlays');
+        const verificationBody = await verification.json();
+        assert.equal(verificationBody.decision, 'uncertain');
+        assert.deepEqual(verificationBody.reasonCodes, ['missing_openai_api_key'], 'shipped overlays keep their result when verification is unavailable');
         assert.equal(llmCalls, before, 'HTTP verification must also avoid direct OpenAI calls');
       } finally {
         if (child.exitCode === null && child.signalCode === null) {
