@@ -24,7 +24,8 @@ export class Config {
       'TEMPORAL_MODEL_FIXED_USD_PER_CALL',
     ].some((name) => this.getOptionalEnvVar(name) !== undefined);
     return {
-      OPENAI_API_KEY: this.getOptionalEnvVar('OPENAI_API_KEY'),
+      // Desktop launches use the signed-in relay, including the development watcher.
+      OPENAI_API_KEY: process.env['HAMMER_APP_VERSION'] ? undefined : this.getOptionalEnvVar('OPENAI_API_KEY'),
       OPENAI_MODEL: this.getEnvVar('OPENAI_MODEL', 'gpt-5.5'),
       OPENAI_REASONING_EFFORT: this.getEnvVar('OPENAI_REASONING_EFFORT', 'low'),
       LANGFUSE_ENABLED: this.getBooleanEnvVar('LANGFUSE_ENABLED', langfusePublicKey !== undefined && langfuseSecretKey !== undefined),

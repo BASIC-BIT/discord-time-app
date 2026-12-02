@@ -9,20 +9,17 @@ A desktop overlay application for quickly converting natural language time expre
    npm install
    ```
 
-2. **Set up the local parser API:**
-   Create `api/.env` if you want agent-assisted parsing locally:
-   ```
-   OPENAI_API_KEY=your-openai-api-key-here
-   ```
-
-   The desktop build runs a bundled local API sidecar and generates a per-install local API key. OpenAI keys are not embedded in the frontend bundle.
+2. **Configure Smart Fallback for desktop development:**
+   Set `VITE_CONVEX_URL`, `VITE_CLERK_ISSUER`, and `VITE_CLERK_OAUTH_CLIENT_ID` in `.env.local` for your development relay. Sign in from the overlay to use the same Convex-to-Luna flow as the installed app. Basic parsing works without an account.
 
 3. **Run in development mode:**
     ```bash
     npm run dev:desktop
     ```
 
-    This starts the API through `tsx watch` on `127.0.0.1:8858`, waits for `/health`, then starts Tauri dev with `VITE_API_BASE_URL`/`VITE_API_KEY` pointed at that live-reloading API. The dev lane disables the supervised `8857` sidecar so API source edits are picked up without rebuilding `api/dist`.
+    This starts the API through `tsx watch` on `127.0.0.1:8858`, waits for `/health`, then starts Tauri dev with `VITE_API_BASE_URL` and `VITE_API_KEY` pointed at that live-reloading API. Both desktop modes use the relay for OpenAI calls. Use the standalone API for direct provider experiments.
+
+    To exercise RunPod's production routing in the dev watcher, configure its endpoint URL, model, and key in `api/.env` and set `TEMPORAL_FEATURE_PLAN_IR=true`, `TEMPORAL_PLAN_IR_ENDPOINT_API=chat`, `TEMPORAL_PLAN_IR_ENDPOINT_HOSTED=true`, and `TEMPORAL_PLAN_IR_ENDPOINT_WARMUP=true`.
 
     If you are testing the local release executable instead, rebuild and restart its supervised parser child with:
 
@@ -56,8 +53,8 @@ A desktop overlay application for quickly converting natural language time expre
 
 ## Features
 
-- **Agent-assisted parsing** through the bundled local API sidecar
-- **Fallback parser** using chrono-node when LLM fails
+- **Parsing** through the bundled local API, with RunPod available in hosted mode
+- **Smart Fallback** through the signed-in Luna relay
 - **Usage statistics** tracking in local SQLite database
 - **Smart suggestions** based on your most-used formats
 - **Global hotkey** support

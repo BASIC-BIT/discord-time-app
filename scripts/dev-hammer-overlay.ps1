@@ -8,6 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
+$appVersion = (Get-Content -LiteralPath (Join-Path $repoRoot 'package.json') -Raw | ConvertFrom-Json).version
 $node24 = 'C:\ProgramData\nvm\v24.15.0'
 if (Test-Path -LiteralPath $node24) {
     $env:PATH = "$node24;$env:PATH"
@@ -79,6 +80,7 @@ try {
     Set-ScopedEnv $previousEnv 'STATIC_API_KEY' $ApiKey
     Set-ScopedEnv $previousEnv 'DB_PATH' $apiDbPath
     Set-ScopedEnv $previousEnv 'NODE_ENV' 'development'
+    Set-ScopedEnv $previousEnv 'HAMMER_APP_VERSION' $appVersion
     Set-ScopedEnv $previousEnv 'VITE_API_BASE_URL' "http://127.0.0.1:$ApiPort"
     Set-ScopedEnv $previousEnv 'VITE_API_KEY' $ApiKey
     Set-ScopedEnv $previousEnv 'HAMMEROVERLAY_DISABLE_SUPERVISED_API' '1'
