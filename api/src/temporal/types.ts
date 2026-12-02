@@ -239,7 +239,6 @@ export interface TemporalParseResponse {
     shortCircuitReason?: string;
     endpointWarming?: boolean;
     endpointPlanRejected?: boolean;
-    llmFallbackAttempted?: boolean;
     model?: string;
     reasoningEffort?: string;
     instructionPreset?: string;

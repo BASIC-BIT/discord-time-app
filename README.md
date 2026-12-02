@@ -17,9 +17,9 @@ A desktop overlay application for quickly converting natural language time expre
     npm run dev:desktop
     ```
 
-    This starts the API through `tsx watch` on `127.0.0.1:8858`, waits for `/health`, then starts Tauri dev with `VITE_API_BASE_URL` and `VITE_API_KEY` pointed at that live-reloading API. Both desktop modes use the relay for OpenAI calls. Use the standalone API for direct provider experiments.
+    This starts the API through `tsx watch` on `127.0.0.1:8858`, waits for `/health`, then starts Tauri dev with `VITE_API_BASE_URL` and `VITE_API_KEY` pointed at that live-reloading API. Both desktop modes use the relay for OpenAI calls. Use the standalone eval and smoke scripts for direct provider experiments.
 
-    To exercise RunPod's production routing in the dev watcher, configure its endpoint URL, model, and key in `api/.env` and set `TEMPORAL_FEATURE_PLAN_IR=true`, `TEMPORAL_PLAN_IR_ENDPOINT_API=chat`, `TEMPORAL_PLAN_IR_ENDPOINT_HOSTED=true`, and `TEMPORAL_PLAN_IR_ENDPOINT_WARMUP=true`.
+    To exercise RunPod's production routing in the dev watcher, configure its endpoint URL, model, and key in `api/.env` and set `TEMPORAL_FEATURE_PLAN_IR=true`, `TEMPORAL_PLAN_IR_ENDPOINT_API=chat`, `TEMPORAL_PLAN_IR_ENDPOINT_HOSTED=true`, and `TEMPORAL_PLAN_IR_ENDPOINT_WARMUP=true`. Set `TEMPORAL_PLAN_IR_ENDPOINT_PROMPT_FORMAT=chat` and `TEMPORAL_PLAN_IR_ENDPOINT_TIMEOUT_MS=15000` to match the shipped RunPod settings.
 
     If you are testing the local release executable instead, rebuild and restart its supervised parser child with:
 
@@ -90,7 +90,7 @@ before PR/merge and for every Windows release.
 - **Frontend:** React + TypeScript + Vite
 - **Backend:** Rust + Tauri plus bundled local Node API sidecar
 - **Database:** SQLite for usage statistics
-- **Parsing:** LangGraph/OpenAI agent path when configured, optional plan-IR experiments, and chrono-node fallback
+- **Parsing:** Basic parsing, optional Plan-IR endpoints, and the signed-in Luna relay
 - **Clipboard:** Tauri clipboard plugin
 
 ## License

@@ -15,7 +15,6 @@ export interface ParseRequest {
 export interface ParseFeatureOverrides {
   deterministicPreflight?: boolean;
   ordinalWeekdayGrammar?: boolean;
-  semanticConsistencyGate?: boolean;
   discordReferenceRouting?: boolean;
   discordReferenceShadow?: boolean;
 }
@@ -178,18 +177,10 @@ export interface GenerationOutcomeRecord {
 
 // Environment variables interface
 export interface EnvConfig {
-  OPENAI_API_KEY: string | undefined;
-  OPENAI_MODEL: string;
-  OPENAI_REASONING_EFFORT: string;
-  LANGFUSE_ENABLED: boolean;
-  LANGFUSE_PUBLIC_KEY: string | undefined;
-  LANGFUSE_SECRET_KEY: string | undefined;
-  LANGFUSE_BASE_URL: string | undefined;
   STATIC_API_KEY: string;
   TEMPORAL_FEATURE_DETERMINISTIC_PREFLIGHT: boolean;
   TEMPORAL_FEATURE_ORDINAL_WEEKDAY_GRAMMAR: boolean;
   TEMPORAL_FEATURE_PLAN_IR: boolean;
-  TEMPORAL_FEATURE_SEMANTIC_CONSISTENCY_GATE: boolean;
   TEMPORAL_FEATURE_DISCORD_REFERENCE_ROUTING: boolean;
   TEMPORAL_FEATURE_DISCORD_REFERENCE_SHADOW: boolean;
   TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL: string | undefined;

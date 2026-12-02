@@ -32,10 +32,9 @@ async function main() {
   let llmCalls = 0;
   let semanticPayloadChecks = 0;
   let slmCalls = 0;
-  let verdict: 'accept' | 'reject' | 'unavailable' | 'pending' = 'accept';
   let slmReady = false;
+  let stallNextSlmRequest = false;
   let rejectNextValidation = false;
-  let stallNextValidation = false;
   let validationContradictions: string[] = [];
   const plan = parseTemporalPlanPlannerOutput({ outcome: 'plans', reason: 'Synthetic clock interpretation.', plans: [{
     label: '5 PM', confidence: 0.9, finalStep: 0,
@@ -58,12 +57,6 @@ async function main() {
     let raw = '';
     for await (const chunk of request) raw += chunk;
     llmCalls += 1;
-    if (verdict === 'pending') return;
-    if (verdict === 'unavailable') {
-      response.writeHead(401, { 'content-type': 'application/json' });
-      response.end('{"error":{"message":"test provider unavailable","type":"authentication_error"}}');
-      return;
-    }
     const body: unknown = JSON.parse(raw);
     assert(body !== null && typeof body === 'object');
     try {
@@ -82,10 +75,6 @@ async function main() {
       return fn.name;
     });
     const planning = raw.includes('"outcome"');
-    if (!planning && stallNextValidation) {
-      stallNextValidation = false;
-      return;
-    }
     if (!planning && 'messages' in body && Array.isArray(body.messages)) {
       for (const message of body.messages) {
         if (message.role !== 'user' || typeof message.content !== 'string') continue;
@@ -111,7 +100,7 @@ async function main() {
     const selectedPlan = firstProviderPlan ?? providerPlan;
     const args = planning
       ? { ...selectedPlan, plans: selectedPlan.plans.map(entry => ({ ...entry, kind: 'instant', presentationFormat: null })) }
-      : { accepted: verdict === 'accept' && !rejectNextValidation, confidence: 0.9, reason: 'Synthetic independent validation.', missingOrContradictedSignals: rejectNextValidation ? validationContradictions : [] };
+      : { accepted: !rejectNextValidation, confidence: 0.9, reason: 'Synthetic independent validation.', missingOrContradictedSignals: rejectNextValidation ? validationContradictions : [] };
     if (planning) firstProviderPlan = undefined;
     if (!planning) rejectNextValidation = false;
     response.writeHead(200, { 'content-type': 'application/json' });
@@ -124,19 +113,21 @@ async function main() {
   });
   const slm = createServer((_request, response) => {
     slmCalls += 1;
+    if (stallNextSlmRequest) {
+      stallNextSlmRequest = false;
+      return;
+    }
     response.writeHead(slmReady ? 200 : 503, { 'content-type': 'application/json' });
     response.end(slmReady ? JSON.stringify({ choices: [{ message: { content: JSON.stringify(endpointPlan) } }] }) : 'warming');
   });
   const llmUrl = await listen(llm);
   const slmUrl = await listen(slm);
   try {
-    for (const { configured, warming, warmupEnabled, hosted, desktop = false } of [
-      { configured: true, warming: true, warmupEnabled: true, hosted: true },
-      { configured: false, warming: true, warmupEnabled: true, hosted: true },
-      { configured: false, warming: true, warmupEnabled: true, hosted: true, desktop: true },
-      { configured: true, warming: false, warmupEnabled: true, hosted: true },
-      { configured: false, warming: false, warmupEnabled: false, hosted: true },
-      { configured: false, warming: false, warmupEnabled: true, hosted: false },
+    for (const { warming, warmupEnabled, hosted } of [
+      { warming: true, warmupEnabled: true, hosted: true },
+      { warming: false, warmupEnabled: true, hosted: true },
+      { warming: false, warmupEnabled: false, hosted: true },
+      { warming: false, warmupEnabled: true, hosted: false },
     ]) {
       slmReady = !warming;
       endpointPlan = plan;
@@ -145,13 +136,11 @@ async function main() {
       await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()));
       const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
         cwd: fileURLToPath(new URL('..', import.meta.url)),
-        env: { ...process.env, NODE_ENV: desktop ? 'development' : 'production', PORT: new URL(apiUrl).port,
-          STATIC_API_KEY: 'test-local-key', DB_PATH: join(directory, `${configured}-${warming}-${warmupEnabled}-${desktop}.db`), LANGFUSE_ENABLED: 'false',
+        env: { ...process.env, NODE_ENV: 'production', PORT: new URL(apiUrl).port,
+          STATIC_API_KEY: 'test-local-key', DB_PATH: join(directory, `${warming}-${warmupEnabled}-${hosted}.db`), LANGFUSE_ENABLED: 'false',
           TELEMETRY_HMAC_KEY: 'test-warmup-telemetry-key',
-          HAMMER_APP_VERSION: desktop ? '0.0.0-test' : '',
-          OPENAI_API_KEY: configured || desktop ? 'sk-test-llm-key' : '', OPENAI_MODEL: 'test-llm', OPENAI_BASE_URL: `${llmUrl}/v1`,
+          OPENAI_API_KEY: 'sk-test-llm-key', OPENAI_MODEL: 'test-llm', OPENAI_BASE_URL: `${llmUrl}/v1`,
           TEMPORAL_FEATURE_PLAN_IR: 'true', TEMPORAL_FEATURE_DETERMINISTIC_PREFLIGHT: 'false',
-          TEMPORAL_FEATURE_SEMANTIC_CONSISTENCY_GATE: 'false',
           TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL: slmUrl, TEMPORAL_PLAN_IR_ENDPOINT_MODEL: 'test-cold-slm',
           TEMPORAL_PLAN_IR_ENDPOINT_HOSTED: String(hosted),
           TEMPORAL_PLAN_IR_ENDPOINT_API: 'chat', TEMPORAL_PLAN_IR_ENDPOINT_WARMUP: String(warmupEnabled),
@@ -166,10 +155,12 @@ async function main() {
           assert(child.exitCode === null && Date.now() < deadline, output);
           await new Promise(resolve => setTimeout(resolve, 20));
         }
-        const parse = (text: string, timeoutMs = 10_000) => fetch(`${apiUrl}/parse`, {
-          method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'test-local-key', 'x-api-version': '1' },
-          body: JSON.stringify({ requestId: 'warmup-fallback-test', text, tz: 'America/Indianapolis', now: '2026-11-18T21:18:11.689Z', features: { deterministicPreflight: false } }),
-          signal: AbortSignal.timeout(timeoutMs),
+        const requestId = 'warmup-fallback-test';
+        const headers = { 'content-type': 'application/json', 'x-api-key': 'test-local-key', 'x-api-version': '1' };
+        const parse = (text: string) => fetch(`${apiUrl}/parse`, {
+          method: 'POST', headers,
+          body: JSON.stringify({ requestId, text, tz: 'America/Indianapolis', now: '2026-11-18T21:18:11.689Z', features: { deterministicPreflight: false } }),
+          signal: AbortSignal.timeout(10_000),
         });
         if (warmupEnabled && !warming) {
           const started = await fetch(`${apiUrl}/parse/warm`, {
@@ -209,6 +200,22 @@ async function main() {
           assert.equal(noCandidate.status, 400);
           assert.equal((await noCandidate.json()).error, 'Could not parse time expression');
           assert.equal(llmCalls, before, 'the sidecar leaves the hosted retry to the desktop client');
+          if (hosted && !warmupEnabled) {
+            stallNextSlmRequest = true;
+            const pending = parse('5pm');
+            const cancellationDeadline = Date.now() + 5_000;
+            while (stallNextSlmRequest) {
+              assert(Date.now() < cancellationDeadline, 'Plan-IR request did not reach the fixture');
+              await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            const cancellation = await fetch(`${apiUrl}/parse/cancel`, {
+              method: 'POST', headers, body: JSON.stringify({ requestId }), signal: AbortSignal.timeout(5_000),
+            });
+            assert.equal((await cancellation.json()).cancelled, true);
+            const cancelled = await pending;
+            assert.equal(cancelled.status, 499);
+            assert.equal((await cancelled.json()).error, 'cancelled');
+          }
           continue;
         }
         const timezoneQuestion = await parse('tomorrow 5pm CST');
@@ -219,56 +226,23 @@ async function main() {
         assert.equal((await clarification.json()).error, 'needs_clarification');
         assert.equal(llmCalls, before, 'resolved and clarification results must not call an LLM');
 
-        verdict = 'accept';
         const fallback = await parse('fuzzy evening marker');
+        assert.equal(fallback.status, 400);
         const result = await fallback.json();
-        if (configured) {
-          assert.equal(fallback.status, 200, JSON.stringify(result));
-          assert.equal(result.method, 'agent+plan');
-          assert.equal(result.epoch, 1795039200);
-          assert.equal(result.debug?.endpointWarming, true);
-          assert.equal(llmCalls - before, 2, 'agent proposal and independent validation must both run');
-          verdict = 'reject';
-          const locallyRejected = await parse('fuzzy evening marker');
-          assert.equal(locallyRejected.status, 400, 'rejected LLM answers must stay failed');
-          assert.equal((await locallyRejected.json()).debug.llmFallbackAttempted, true);
-          verdict = 'unavailable';
-          assert.equal((await parse('fuzzy evening marker')).status, 400, 'provider failure must stay failed');
-          verdict = 'pending';
-          const callsBeforeCancellation = llmCalls;
-          const pending = parse('fuzzy evening marker');
-          const cancellationDeadline = Date.now() + 5_000;
-          while (llmCalls === callsBeforeCancellation) {
-            assert(Date.now() < cancellationDeadline, 'LLM fallback did not start');
-            await new Promise(resolve => setTimeout(resolve, 10));
-          }
-          const cancellation = await fetch(`${apiUrl}/parse/cancel`, {
-            method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'test-local-key', 'x-api-version': '1' },
-            body: JSON.stringify({ requestId: 'warmup-fallback-test' }),
-          });
-          assert.equal((await cancellation.json()).cancelled, true);
-          assert.equal((await pending).status, 499);
-          verdict = 'accept';
-          stallNextValidation = true;
-          const timedOut = await parse('fuzzy evening marker', 60_000);
-          assert.equal(timedOut.status, 504);
-          assert.equal((await timedOut.json()).error, 'parse_timeout', 'server budget expiry is not user cancellation');
-          const logDeadline = Date.now() + 2_000;
-          while (!output.includes('warmup fallback timed out')) {
-            assert(Date.now() < logDeadline, 'no timeout telemetry was written');
-            await new Promise(resolve => setTimeout(resolve, 10));
-          }
-          const timeoutLog = JSON.parse(output.split('\n').find(line => line.includes('warmup fallback timed out'))!);
-          assert.equal(timeoutLog.usageComplete, false);
-          assert.equal(timeoutLog.modelCallsWithUsage, 1);
-          assert.equal(timeoutLog.inputTokens, 1);
-          assert.equal(timeoutLog.outputTokens, 1);
-        } else {
-          assert.equal(fallback.status, 400);
-          assert.equal(result.debug?.llmFallbackAttempted, false);
-          assert.equal(result.debug?.endpointWarming, true, 'the overlay needs the warming signal to use the relay');
-          assert.equal(llmCalls, before, 'desktop or standalone without credentials must leave the retry to the client');
-        }
+        assert.equal(result.debug?.endpointWarming, true, 'the overlay needs the warming signal to use the relay');
+        assert.equal(llmCalls, before, 'the HTTP parser must leave the retry to the signed-in relay');
+
+        const verification = await fetch(`${apiUrl}/parse/verify`, {
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'test-local-key', 'x-api-version': '1' },
+          body: JSON.stringify({ text: '5pm', generationId: resolvedBody.generationId, epoch: resolvedBody.epoch,
+            suggestedFormatIndex: resolvedBody.suggestedFormatIndex, confidence: resolvedBody.confidence, method: resolvedBody.method }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        assert.equal(verification.status, 200);
+        const verificationBody = await verification.json();
+        assert.equal(verificationBody.decision, 'uncertain');
+        assert.deepEqual(verificationBody.reasonCodes, ['missing_openai_api_key'], 'shipped overlays keep their result when verification is unavailable');
+        assert.equal(llmCalls, before, 'HTTP verification must also avoid direct OpenAI calls');
       } finally {
         if (child.exitCode === null && child.signalCode === null) {
           child.kill();
@@ -280,7 +254,6 @@ async function main() {
     const previousBase = process.env.OPENAI_BASE_URL;
     try {
       process.env.OPENAI_BASE_URL = `${llmUrl}/v1`;
-      verdict = 'accept';
       const beforeContextualWord = llmCalls;
       const contextualWord = await parseTemporalExpression({ text: 'the standup ist tomorrow um seventeen hundred', timeZone: 'America/New_York', referenceInstant: '2026-11-17T12:00:00Z', openaiApiKey: 'synthetic-test-key', openaiModel: 'test-llm', features: { planIr: true, deterministicPreflight: true }, langfuse: { enabled: false } });
       assert.equal(contextualWord.status, 'resolved');
@@ -421,7 +394,7 @@ async function main() {
       else process.env.OPENAI_BASE_URL = previousBase;
     }
     assert(semanticPayloadChecks > 0, 'semantic validation still receives candidate facts without display metadata');
-    console.log('HTTP warmup fallback smoke passed: deterministic, clarification, LLM success/rejection/failure, cancellation, missing key, background warming, normal SLM route.');
+    console.log('HTTP warmup smoke passed: deterministic and clarification behavior, relay handoff, rejected hosted plans, and zero direct OpenAI calls.');
   } finally {
     llm.closeAllConnections();
     slm.closeAllConnections();

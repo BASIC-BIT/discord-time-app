@@ -311,7 +311,7 @@ To keep the local SLM server available after login outside the app-managed path,
 powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "E:\altbench\discord-time-app\scripts\start-temporal-peft-server.ps1"
 ```
 
-After rebuilding the API sidecar, restart the parser service or HammerOverlay so the running sidecar picks up the new `dist` files and environment. Confirm with `/health`: `TEMPORAL_FEATURE_PLAN_IR` should be `true`, `TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL` should point at `127.0.0.1:8765/v1`, `TEMPORAL_PLAN_IR_ENDPOINT_API` and `TEMPORAL_PLAN_IR_ENDPOINT_PROMPT_FORMAT` should both be `chat`, and `OPENAI_API_KEY` can be `not configured` for a local-only test.
+After rebuilding the API sidecar, restart the parser service or HammerOverlay so the running sidecar picks up the new `dist` files and environment. Confirm that `/health` reports `TEMPORAL_FEATURE_PLAN_IR=true`, `TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL` pointing to `127.0.0.1:8765/v1`, and both `TEMPORAL_PLAN_IR_ENDPOINT_API` and `TEMPORAL_PLAN_IR_ENDPOINT_PROMPT_FORMAT` set to `chat`.
 
 Then evaluate it as an OpenAI-compatible chat endpoint:
 

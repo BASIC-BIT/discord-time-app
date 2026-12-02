@@ -63,14 +63,16 @@ class RunnerBoundaries(unittest.TestCase):
 
     def test_model_env_preserves_configured_identity_without_logging_secrets(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as output:
-            env = build_environment({'OPENAI_API_KEY': 'sk-sentinel-secret', 'OPENAI_MODEL': 'configured-model'}, Path(tmp), 'model')
-            self.assertEqual(env['OPENAI_API_KEY'], 'sk-sentinel-secret')
-            self.assertEqual(env['OPENAI_MODEL'], 'configured-model')
+            env = build_environment({'OPENAI_API_KEY': 'unused-direct-key', 'TEMPORAL_PLAN_IR_ENDPOINT_API_KEY': 'slm-sentinel-secret',
+                                     'TEMPORAL_PLAN_IR_ENDPOINT_MODEL': 'configured-model'}, Path(tmp), 'model')
+            self.assertNotIn('OPENAI_API_KEY', env)
+            self.assertEqual(env['TEMPORAL_PLAN_IR_ENDPOINT_API_KEY'], 'slm-sentinel-secret')
+            self.assertEqual(env['TEMPORAL_PLAN_IR_ENDPOINT_MODEL'], 'configured-model')
             session = DesktopSession(run_dir=Path(tmp), mode='model')
-            session.secrets.add(env['OPENAI_API_KEY'])
-            self.assertNotIn('sk-sentinel-secret', session.sanitize('key=sk-sentinel-secret'))
-            self.assertNotIn('sk-sen...', session.sanitize('key=sk-sen...'))
-        self.assertNotIn('sk-sentinel-secret', output.getvalue())
+            session.secrets.add(env['TEMPORAL_PLAN_IR_ENDPOINT_API_KEY'])
+            self.assertNotIn('slm-sentinel-secret', session.sanitize('key=slm-sentinel-secret'))
+            self.assertNotIn('slm-se...', session.sanitize('key=slm-se...'))
+        self.assertNotIn('slm-sentinel-secret', output.getvalue())
 
     @unittest.skipUnless(shutil.which('tauri-driver'), 'requires installed tauri-driver')
     def test_tauri_proxy_does_not_reuse_a_native_close_connection(self):
@@ -258,7 +260,7 @@ if step=='git':
 if step=='cargo' and os.environ['FIXTURE_FAIL_STEP']!='cargo':
  print(json.dumps({'target_directory':str(root/'target'),'packages':[{'manifest_path':str(root/'src-tauri/Cargo.toml'),'targets':[{'name':'fixture-app','kind':['bin']}]}]}))
  sys.exit(0)
-credentials=[os.environ['OPENAI_API_KEY'],os.environ['HAMMEROVERLAY_API_KEY']]
+credentials=[os.environ['TEMPORAL_PLAN_IR_ENDPOINT_API_KEY'],os.environ['HAMMEROVERLAY_API_KEY']]
 for value in credentials:
  print(value,value[:6]+'...',value[:7]+'...',flush=True)
 (root/('credentials-'+step+'.json')).write_text(json.dumps(credentials))
@@ -279,7 +281,9 @@ if os.environ['FIXTURE_FAIL_STEP']==step:
             command.chmod(0o700)
         (root / 'scripts/setup-linux-desktop.sh').write_text(f'exec {sys.executable} {fixture} prerequisites\n')
         env = {'PATH': str(tools) + os.pathsep + os.environ['PATH'],
-               'OPENAI_API_KEY': 'sk-failed-build-secret-sentinel', 'FIXTURE_FAIL_STEP': fail_step,
+               'TEMPORAL_FEATURE_PLAN_IR': 'true', 'TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL': 'http://model.invalid',
+               'TEMPORAL_PLAN_IR_ENDPOINT_MODEL': 'fixture-model', 'TEMPORAL_PLAN_IR_ENDPOINT_API_KEY': 'slm-failed-build-secret-sentinel',
+               'FIXTURE_FAIL_STEP': fail_step,
                'FIXTURE_ORPHAN': '1' if orphan else '0'}
         generated = itertools.count(1)
         def token_hex(size):

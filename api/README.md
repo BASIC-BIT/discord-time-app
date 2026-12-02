@@ -1,10 +1,10 @@
 # HammerTime API Server
 
-A secure backend API server for parsing natural language time expressions into Discord timestamp formats using OpenAI GPT-4o-mini.
+A secure backend API server for parsing natural language time expressions into Discord timestamp formats using local parsing and optional Plan-IR endpoints.
 
 ## Features
 
-- 🧠 **OpenAI GPT-4o-mini** integration for intelligent time parsing
+- 🧠 **Plan-IR** support for local and hosted parser endpoints
 - 🔒 **API key authentication** with static keys
 - 📊 **Usage logging** with SQLite database
 - 🚦 **Rate limiting** (60 requests/minute per API key)
@@ -19,7 +19,6 @@ A secure backend API server for parsing natural language time expressions into D
 ### Prerequisites
 
 - Node.js 20.14+ LTS
-- OpenAI API key (starts with `sk-`)
 - npm or pnpm package manager
 
 ### Installation
@@ -56,9 +55,6 @@ A secure backend API server for parsing natural language time expressions into D
 Create a `.env` file in the API directory:
 
 ```env
-# OpenAI API Key for time parsing (required)
-OPENAI_API_KEY=sk-your-openai-api-key-here
-
 # API authentication key (must match client header)
 STATIC_API_KEY=STATIC_KEY_123
 
@@ -81,11 +77,7 @@ TEMPORAL_MODEL_OUTPUT_USD_PER_MILLION=0
 TEMPORAL_MODEL_FIXED_USD_PER_CALL=0
 ```
 
-For lifecycle-wide local Windows use, set `OPENAI_API_KEY` as a user-scoped
-environment variable instead. Development servers, eval/test processes, and
-newly launched installed builds can inherit that shared credential; `api/.env`
-is then only an optional per-checkout override. Never store the key as an
-unlabeled raw line, in `.env.example`, or in tracked source.
+Desktop OpenAI fallback goes through the signed-in Luna relay. For direct provider experiments, supply `OPENAI_API_KEY` to the standalone eval and live-smoke scripts.
 
 ## API Endpoints
 
@@ -151,7 +143,6 @@ Health check endpoint for monitoring.
     "last24h": 45
   },
   "config": {
-    "OPENAI_API_KEY": "sk-proj...",
     "STATIC_API_KEY": "STATIC...",
     "PORT": 8857,
     "DB_PATH": "usage.db"
@@ -241,7 +232,6 @@ All errors follow a consistent format:
    docker run -d \
      --name hammertime-api \
      -p 8857:8857 \
-     -e OPENAI_API_KEY=sk-your-key \
      -e STATIC_API_KEY=STATIC_KEY_123 \
      -v $(pwd)/data:/app/data \
      hammertime-api
@@ -365,7 +355,7 @@ Key metrics to monitor:
 ## Security Considerations
 
 1. **API Key Management**: Store `STATIC_API_KEY` securely
-2. **OpenAI Key Protection**: Never expose the OpenAI API key
+2. **API Credentials**: Keep server and eval credentials out of frontend builds
 3. **Rate Limiting**: Built-in protection against abuse
 4. **Input Validation**: All inputs are validated and sanitized
 5. **Error Handling**: Errors don't expose sensitive information
@@ -381,7 +371,7 @@ api/
 │   ├── types.ts        # TypeScript interfaces
 │   ├── config.ts       # Environment configuration
 │   ├── database.ts     # SQLite operations
-│   └── openai.ts       # OpenAI integration
+│   └── temporal/      # Time parsing and validation
 ├── Dockerfile          # Docker configuration
 ├── docker-compose.yml  # Docker Compose setup
 ├── nginx.conf          # Nginx configuration
@@ -413,7 +403,6 @@ For development, you can use a `.env` file:
 
 ```env
 NODE_ENV=development
-OPENAI_API_KEY=sk-your-dev-key
 STATIC_API_KEY=dev-key-123
 PORT=8857
 DB_PATH=./dev-usage.db
@@ -437,9 +426,11 @@ For issues and questions:
 1. Check the health endpoint for server status
 2. Review the logs for error details
 3. Ensure environment variables are set correctly
-4. Verify OpenAI API key is valid and has credits
 
 ## Changelog
+
+### Unreleased
+- The HTTP server no longer uses `OPENAI_API_KEY` or `TEMPORAL_FEATURE_SEMANTIC_CONSISTENCY_GATE`. Desktop fallback now uses the signed-in Luna relay. Standalone eval and live-smoke scripts retain direct model access.
 
 ### v1.0.0
 - Initial release

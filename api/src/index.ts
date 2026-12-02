@@ -10,11 +10,9 @@ import { ClientRouteTelemetryRequest, ParseOutcomeRequest, ParseRequest, ParseVe
 import { config } from './config';
 import { db, getDatabase } from './database';
 import { parseTemporalExpression } from './temporal';
-import { parseCalendarContext } from './temporal/deterministic';
-import { TemporalCancellationError, verifyTemporalParseResponseWithSemanticConsistencyGate } from './temporal/graph';
-import { createDeterministicTemporalToolImplementations } from './temporal/tools';
+import { TemporalCancellationError } from './temporal/graph';
 import { PlanIrEndpointWarmth } from './temporal/endpoint-warmth';
-import type { Candidate, TemporalParseResponse, Weekday } from './temporal/types';
+import type { TemporalParseResponse } from './temporal/types';
 
 /**
  * Create Fastify server instance
@@ -63,7 +61,7 @@ const ISO_INSTANT_PATTERN = '^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2}(?:\\.
 const isoInstantPattern = new RegExp(ISO_INSTANT_PATTERN);
 const activeParseRequests = new Map<string, AbortController>();
 const planIrEndpointWarmth = new PlanIrEndpointWarmth(config.temporalPlanIrEndpoint, config.temporalPlanIrWarmup);
-const PLAN_IR_WARMING_WARNING = 'Plan-IR endpoint is warming up; used deterministic parsing with LLM fallback when configured.';
+const PLAN_IR_WARMING_WARNING = 'Plan-IR endpoint is warming up. Used basic parsing.';
 
 const CORS_ORIGINS = ['http://localhost:1420', 'tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost'];
 
@@ -113,7 +111,6 @@ const parseRequestSchema = {
       properties: {
         deterministicPreflight: { type: 'boolean' },
         ordinalWeekdayGrammar: { type: 'boolean' },
-        semanticConsistencyGate: { type: 'boolean' },
         discordReferenceRouting: { type: 'boolean' },
         discordReferenceShadow: { type: 'boolean' }
       }
@@ -188,7 +185,6 @@ const parseResponseSchema = {
       type: 'object',
       properties: {
         endpointWarming: { type: 'boolean' },
-        llmFallbackAttempted: { type: 'boolean' },
         ambiguousTimeZone: { type: 'boolean' },
         shortCircuitReason: { type: 'string' },
       }
@@ -412,7 +408,7 @@ server.post('/parse/warm', async (_request, reply) => {
 });
 
 /**
- * Parse endpoint with OpenAI + chrono-node fallback
+ * Parse time expressions with basic parsing and the optional Plan-IR endpoint.
  */
 server.post<{ Body: ParseRequest }>('/parse', {
   schema: {
@@ -421,7 +417,6 @@ server.post<{ Body: ParseRequest }>('/parse', {
       200: parseResponseSchema,
       400: errorResponseSchema,
       499: errorResponseSchema,
-      504: errorResponseSchema,
       500: errorResponseSchema
     }
   }
@@ -440,7 +435,6 @@ server.post<{ Body: ParseRequest }>('/parse', {
   request.raw.once('aborted', abortOnDisconnect);
   reply.raw.once('close', abortOnPrematureClose);
   const startedAt = performance.now();
-  class WarmupFallbackTimeoutError extends Error {}
 
   try {
     if (now !== undefined && !isValidIsoInstant(now)) {
@@ -460,7 +454,6 @@ server.post<{ Body: ParseRequest }>('/parse', {
         ...config.temporalFeatures,
         ...(request.body.features?.deterministicPreflight === undefined ? {} : { deterministicPreflight: request.body.features.deterministicPreflight }),
         ...(request.body.features?.ordinalWeekdayGrammar === undefined ? {} : { ordinalWeekdayGrammar: request.body.features.ordinalWeekdayGrammar }),
-        ...(request.body.features?.semanticConsistencyGate === undefined ? {} : { semanticConsistencyGate: request.body.features.semanticConsistencyGate }),
         ...(request.body.features?.discordReferenceRouting === undefined ? {} : { discordReferenceRouting: request.body.features.discordReferenceRouting }),
         ...(request.body.features?.discordReferenceShadow === undefined ? {} : { discordReferenceShadow: request.body.features.discordReferenceShadow }),
       },
@@ -478,53 +471,9 @@ server.post<{ Body: ParseRequest }>('/parse', {
     if (now !== undefined) {
       parseInput.referenceInstant = now;
     }
-    if (config.openaiApiKey !== undefined) {
-      parseInput.openaiApiKey = config.openaiApiKey;
-      parseInput.openaiModel = config.openaiModel;
-      parseInput.openaiReasoningEffort = config.openaiReasoningEffort;
-      parseInput.langfuse = {
-        enabled: config.langfuseEnabled,
-      };
-      if (config.langfuseBaseUrl !== undefined) {
-        parseInput.langfuse.baseUrl = config.langfuseBaseUrl;
-      }
-    }
-
-    let llmFallbackAttempted = false;
-    const { openaiApiKey, ...withoutLlm } = parseInput;
-    let parsed = await parseTemporalExpression(endpointWarming ? withoutLlm : parseInput);
-    if (endpointWarming && parsed.status === 'failed' && openaiApiKey !== undefined) {
-      llmFallbackAttempted = true;
-      const warmupBudgetSignal = AbortSignal.timeout(30_000);
-      const completedUsage = { modelCallsWithUsage: 0, inputTokens: 0, outputTokens: 0 };
-      try {
-        parsed = await parseTemporalExpression({ ...parseInput,
-          signal: AbortSignal.any([controller.signal, warmupBudgetSignal]),
-          deadlineMs: Date.now() + 30_000,
-          features: { ...parseInput.features, planIr: true },
-          onModelUsage(usage) {
-            if (!usage) return;
-            completedUsage.modelCallsWithUsage += 1;
-            completedUsage.inputTokens += usage.inputTokens;
-            completedUsage.outputTokens += usage.outputTokens;
-          },
-        });
-        warmupBudgetSignal.throwIfAborted();
-      } catch (error) {
-        if (warmupBudgetSignal.aborted && !controller.signal.aborted &&
-            (error === warmupBudgetSignal.reason || error instanceof TemporalCancellationError ||
-             (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)))) {
-          request.log.warn({
-            requestId, status: 'parse_timeout', durationMs: Math.round(performance.now() - startedAt),
-            generationId: parsed.generationId, usageComplete: false, ...completedUsage,
-          }, 'warmup fallback timed out');
-          throw new WarmupFallbackTimeoutError();
-        }
-        throw error;
-      }
-    }
+    const parsed = await parseTemporalExpression(parseInput);
     if (endpointWarming) {
-      parsed.debug = { ...parsed.debug, endpointWarming: true, llmFallbackAttempted, shortCircuitReason: 'plan_ir_endpoint_warming' };
+      parsed.debug = { ...parsed.debug, endpointWarming: true, shortCircuitReason: 'plan_ir_endpoint_warming' };
       parsed.validation.warnings.push(PLAN_IR_WARMING_WARNING);
     }
     logTemporalGeneration(text, tz, now, parsed);
@@ -564,7 +513,7 @@ server.post<{ Body: ParseRequest }>('/parse', {
           : parsed.status === 'needs_clarification' ? 'needs_clarification' : 'Could not parse time expression',
         message: userFacingParseErrorMessage(parsed, text),
         generationId: parsed.generationId,
-        debug: { ambiguousTimeZone: parsed.debug?.ambiguousTimeZone === true, ...(endpointWarming ? { endpointWarming: true, llmFallbackAttempted } : {}) },
+        debug: { ambiguousTimeZone: parsed.debug?.ambiguousTimeZone === true, ...(endpointWarming ? { endpointWarming: true } : {}) },
         alternatives: parsed.clarificationAlternatives?.map((alternative) => ({
           label: alternative.label,
           kind: alternative.kind,
@@ -596,13 +545,10 @@ server.post<{ Body: ParseRequest }>('/parse', {
       confidence: parsed.confidence,
       method: parsed.method,
       canonical: parsed.canonical,
-      ...(endpointWarming ? { debug: { endpointWarming: true, llmFallbackAttempted, shortCircuitReason: 'plan_ir_endpoint_warming' } } : {}),
+      ...(endpointWarming ? { debug: { endpointWarming: true, shortCircuitReason: 'plan_ir_endpoint_warming' } } : {}),
     };
 
   } catch (error) {
-    if (error instanceof WarmupFallbackTimeoutError) {
-      return reply.status(504).send({ error: 'parse_timeout', message: 'Smart parsing took too long. Please try again.' });
-    }
     if (controller.signal.aborted || error instanceof TemporalCancellationError || (error instanceof Error && error.name === 'AbortError')) {
       request.log.info({
         requestId,
@@ -631,58 +577,33 @@ server.post<{ Body: ParseRequest }>('/parse', {
   }
 });
 
+// Older overlays still call this route after displaying a result.
 server.post<{ Body: ParseVerificationRequest }>('/parse/verify', {
   schema: {
     body: parseVerificationRequestSchema,
     response: {
       200: parseVerificationResponseSchema,
       400: errorResponseSchema,
-      500: errorResponseSchema,
     }
   }
 }, async (request, reply) => {
-  const { text, tz = 'UTC', now } = request.body;
-  try {
-    if (now !== undefined && !isValidIsoInstant(now)) {
-      return reply.status(400).send({
-        error: 'bad_request',
-        message: 'now must be a valid ISO instant like 2026-05-24T12:00:00Z',
-        generationId: request.body.generationId,
-      });
-    }
-
-    const gate = await verifyTemporalParseResponseWithSemanticConsistencyGate(
-      {
-        text,
-        calendarContext: parseCalendarContext(tz, now),
-      },
-      temporalResponseFromVerificationRequest(request.body, tz),
-      {
-        implementations: createDeterministicTemporalToolImplementations(),
-        ...(config.openaiApiKey === undefined ? {} : {
-          openaiApiKey: config.openaiApiKey,
-          openaiModel: config.openaiModel,
-          openaiReasoningEffort: config.openaiReasoningEffort,
-          langfuse: { enabled: config.langfuseEnabled, ...(config.langfuseBaseUrl === undefined ? {} : { baseUrl: config.langfuseBaseUrl }) },
-        }),
-      },
-    );
-
-    return {
-      generationId: request.body.generationId,
-      decision: gate.decision,
-      confidence: gate.confidence,
-      reasonCodes: gate.reasonCodes,
-      explanation: gate.explanation,
-    };
-  } catch (error) {
-    request.log.error({ err: error, generationId: request.body.generationId }, 'parse verification failed');
-    return reply.status(500).send({
-      error: 'verification_failed',
-      message: 'Could not verify the displayed timestamp.',
-      generationId: request.body.generationId,
+  const { now, generationId } = request.body;
+  if (now !== undefined && !isValidIsoInstant(now)) {
+    return reply.status(400).send({
+      error: 'bad_request',
+      message: 'now must be a valid ISO instant like 2026-05-24T12:00:00Z',
+      generationId,
     });
   }
+
+  return {
+    generationId,
+    decision: 'uncertain',
+    confidence: 0,
+    // Shipped overlays use this code to keep an already displayed timestamp.
+    reasonCodes: ['missing_openai_api_key'],
+    explanation: 'The parser API no longer performs separate semantic verification.',
+  };
 });
 
 server.post<{ Body: ParseOutcomeRequest }>('/parse/outcome', {
@@ -792,68 +713,6 @@ function genericParseFailureMessage(text: string, internalMessage: string): stri
   }
 
   return 'I could not confidently turn that into a timestamp. Check the date, time, and spelling, then try again.';
-}
-
-function temporalResponseFromVerificationRequest(body: ParseVerificationRequest, fallbackTimeZone: string): TemporalParseResponse {
-  const response: TemporalParseResponse = {
-    generationId: body.generationId,
-    status: 'resolved',
-    epoch: body.epoch,
-    suggestedFormatIndex: body.suggestedFormatIndex,
-    confidence: body.confidence,
-    method: body.method as TemporalParseResponse['method'],
-    canonical: canonicalFromVerificationRequest(body, fallbackTimeZone),
-    assumptions: ['Post-display verification of the displayed parser candidate.'],
-    ambiguity: [],
-    validation: {
-      passed: true,
-      warnings: [],
-      checks: ['post_display_candidate'],
-    },
-    debug: {
-      candidateCount: 1,
-      model: body.method,
-    },
-  };
-  return response;
-}
-
-function canonicalFromVerificationRequest(body: ParseVerificationRequest, fallbackTimeZone: string): NonNullable<TemporalParseResponse['canonical']> {
-  if (body.canonical !== undefined) {
-    const canonical: NonNullable<TemporalParseResponse['canonical']> = {
-      isoInstant: body.canonical.isoInstant,
-      zonedDateTime: body.canonical.zonedDateTime,
-      timeZone: body.canonical.timeZone,
-      precision: body.canonical.precision as Candidate['precision'],
-    };
-    if (body.canonical.weekday !== undefined) {
-      canonical.weekday = body.canonical.weekday as Weekday;
-    }
-    return canonical;
-  }
-
-  const instant = Temporal.Instant.fromEpochMilliseconds(body.epoch * 1000);
-  const zoned = instant.toZonedDateTimeISO(fallbackTimeZone);
-  const canonical: NonNullable<TemporalParseResponse['canonical']> = {
-    isoInstant: instant.toString(),
-    zonedDateTime: zoned.toString(),
-    timeZone: fallbackTimeZone,
-    precision: precisionFromSuggestedFormatIndex(body.suggestedFormatIndex),
-  };
-  return canonical;
-}
-
-function precisionFromSuggestedFormatIndex(index: number): Candidate['precision'] {
-  if (index === 0 || index === 1) {
-    return 'date';
-  }
-  if (index === 2 || index === 3) {
-    return 'time';
-  }
-  if (index === 6) {
-    return 'relative';
-  }
-  return 'datetime';
 }
 
 function logTemporalGeneration(text: string, timeZone: string, referenceInstant: string | undefined, parsed: TemporalParseResponse): void {
