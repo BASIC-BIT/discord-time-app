@@ -42,14 +42,14 @@ def build_environment(inherited: Mapping[str, str], run_dir: Path, mode: str) ->
     for key in list(env):
         if key in ('NODE_EXTRA_CA_CERTS', 'NODE_USE_SYSTEM_CA'):
             continue
-        if key.startswith(('HAMMEROVERLAY_', 'VITE_', 'TAURI_', 'DOTENV_', 'NODE_', 'DB_', 'STATIC_API_', 'TELEMETRY_', 'LANGFUSE_')):
+        if key.startswith(('HAMMEROVERLAY_', 'VITE_', 'TAURI_', 'DOTENV_', 'NODE_', 'DB_', 'STATIC_API_', 'TELEMETRY_', 'LANGFUSE_', 'OPENAI_')):
             del env[key]
-        elif mode == 'offline' and key.startswith(('OPENAI_', 'TEMPORAL_', 'ANTHROPIC_', 'AZURE_OPENAI_', 'GOOGLE_API_', 'GEMINI_', 'HF_', 'HUGGING_FACE_')):
+        elif mode == 'offline' and key.startswith(('TEMPORAL_', 'ANTHROPIC_', 'AZURE_OPENAI_', 'GOOGLE_API_', 'GEMINI_', 'HF_', 'HUGGING_FACE_')):
             del env[key]
     state = run_dir / 'state'
     env.update({f'XDG_{name.upper()}_HOME': str(state / name) for name in ('config', 'data', 'cache', 'state')})
     env.update(XDG_RUNTIME_DIR=str(state / 'runtime'), DOTENV_CONFIG_PATH='/dev/null',
-               LANGFUSE_ENABLED='false', HAMMEROVERLAY_API_KEY=secrets.token_hex(32), TZ='UTC')
+               HAMMEROVERLAY_API_KEY=secrets.token_hex(32), TZ='UTC')
     if mode == 'offline':
         env.update(TEMPORAL_FEATURE_PLAN_IR='false')
     return env
@@ -548,14 +548,12 @@ def run_baseline(session: DesktopSession) -> None:
     wait_for('supervised API', ready_sidecar, READINESS)
     health = http_json('GET', 'http://127.0.0.1:8857/health')
     config = health['config']
+    assert not any(key.startswith(('OPENAI_', 'LANGFUSE_')) for key in config), 'API exposes retired direct-provider configuration'
+    endpoint_configured = bool(config.get('TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL'))
     if s.mode == 'offline':
-        assert config['OPENAI_API_KEY'] == 'not configured', 'Offline API unexpectedly has an OpenAI provider'
-        assert not config.get('TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL'), 'Offline API unexpectedly has an endpoint provider'
-        assert not config['LANGFUSE_ENABLED'], 'Offline observability is enabled'
+        assert not endpoint_configured, 'Offline API unexpectedly has an endpoint provider'
     s.metadata['providerConfiguration'] = {
-        'openaiConfigured': config['OPENAI_API_KEY'] != 'not configured',
-        'endpointConfigured': bool(config.get('TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL')),
-        'observabilityEnabled': config['LANGFUSE_ENABLED'],
+        'endpointConfigured': endpoint_configured,
     }
     s.passed('Rust supervises real Node API', available=True, supervised=True)
 
@@ -1477,9 +1475,13 @@ def main():
                                     dirty=bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT, text=True)), suite=args.suite)
             if args.repeat < 1 or (args.repeat > 1 and args.mode != 'offline'):
                 raise Blocked('Repeat must be positive and is offline-only')
-            if args.mode == 'model' and not (session.env.get('OPENAI_API_KEY') or (session.env.get('TEMPORAL_FEATURE_PLAN_IR', '').lower() in ('true', '1') and session.env.get('TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL') and session.env.get('TEMPORAL_PLAN_IR_ENDPOINT_MODEL'))):
+            if args.mode == 'model' and not (
+                session.env.get('TEMPORAL_FEATURE_PLAN_IR', '').strip().lower() in ('true', '1', 'yes', 'on')
+                and session.env.get('TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL')
+                and session.env.get('TEMPORAL_PLAN_IR_ENDPOINT_MODEL')
+            ):
                 session.metadata['modelCoverage'] = 'blocked: missing provider configuration'
-                raise Blocked('Explicit model mode requires configured OpenAI credentials or an enabled Plan-IR endpoint and model identity')
+                raise Blocked('Explicit model mode requires an enabled Plan-IR endpoint and model identity')
             session.phase = 'build'
             if executable is None:
                 executable = build_executable(session)

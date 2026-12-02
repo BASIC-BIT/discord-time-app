@@ -268,7 +268,7 @@ current run's SQLite generation IDs and corresponding copy outcome count toward
 the persistence assertion.
 
 `--mode model` requires explicit inherited application provider configuration.
-It uses the existing OpenAI or Plan-IR settings, verifies a model-required live
+It uses the Plan-IR endpoint settings, verifies a model-required live
 smoke row and the persisted model identity, calls and duration, and reports the
 parse latency against the 5-second product SLO. Its 30-second RPC transport bound
 does not alter the app's inference timeout. Missing configuration exits blocked;
@@ -348,8 +348,7 @@ add exact bounds/calendar cases beyond these native journeys.
 
 Use `npm run test:desktop -- --suite baseline --mode model` only when a model run
 is intended and its existing provider is configured in the invoking environment.
-For OpenAI, provide `OPENAI_API_KEY` and the intended `OPENAI_MODEL`; for Plan-IR,
-provide `TEMPORAL_FEATURE_PLAN_IR=true`, `TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL`, and
+Provide `TEMPORAL_FEATURE_PLAN_IR=true`, `TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL`, and
 `TEMPORAL_PLAN_IR_ENDPOINT_MODEL`, plus endpoint authentication/settings required
 by that existing service. Checkout `.env` files are deliberately not loaded.
 Never put credentials in artifact files or commit them. No new provider or model
