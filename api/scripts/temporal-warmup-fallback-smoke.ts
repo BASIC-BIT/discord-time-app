@@ -130,9 +130,10 @@ async function main() {
   const llmUrl = await listen(llm);
   const slmUrl = await listen(slm);
   try {
-    for (const { configured, warming, warmupEnabled, hosted } of [
+    for (const { configured, warming, warmupEnabled, hosted, desktop = false } of [
       { configured: true, warming: true, warmupEnabled: true, hosted: true },
       { configured: false, warming: true, warmupEnabled: true, hosted: true },
+      { configured: false, warming: true, warmupEnabled: true, hosted: true, desktop: true },
       { configured: true, warming: false, warmupEnabled: true, hosted: true },
       { configured: false, warming: false, warmupEnabled: false, hosted: true },
       { configured: false, warming: false, warmupEnabled: true, hosted: false },
@@ -144,10 +145,11 @@ async function main() {
       await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()));
       const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
         cwd: fileURLToPath(new URL('..', import.meta.url)),
-        env: { ...process.env, NODE_ENV: 'production', PORT: new URL(apiUrl).port,
-          STATIC_API_KEY: 'test-local-key', DB_PATH: join(directory, `${configured}-${warming}-${warmupEnabled}.db`), LANGFUSE_ENABLED: 'false',
+        env: { ...process.env, NODE_ENV: desktop ? 'development' : 'production', PORT: new URL(apiUrl).port,
+          STATIC_API_KEY: 'test-local-key', DB_PATH: join(directory, `${configured}-${warming}-${warmupEnabled}-${desktop}.db`), LANGFUSE_ENABLED: 'false',
           TELEMETRY_HMAC_KEY: 'test-warmup-telemetry-key',
-          OPENAI_API_KEY: configured ? 'sk-test-llm-key' : '', OPENAI_MODEL: 'test-llm', OPENAI_BASE_URL: `${llmUrl}/v1`,
+          HAMMER_APP_VERSION: desktop ? '0.0.0-test' : '',
+          OPENAI_API_KEY: configured || desktop ? 'sk-test-llm-key' : '', OPENAI_MODEL: 'test-llm', OPENAI_BASE_URL: `${llmUrl}/v1`,
           TEMPORAL_FEATURE_PLAN_IR: 'true', TEMPORAL_FEATURE_DETERMINISTIC_PREFLIGHT: 'false',
           TEMPORAL_FEATURE_SEMANTIC_CONSISTENCY_GATE: 'false',
           TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL: slmUrl, TEMPORAL_PLAN_IR_ENDPOINT_MODEL: 'test-cold-slm',
@@ -264,8 +266,8 @@ async function main() {
         } else {
           assert.equal(fallback.status, 400);
           assert.equal(result.debug?.llmFallbackAttempted, false);
-          assert.equal(result.debug?.endpointWarming, true, 'credential-free clients need the warming signal to use the relay');
-          assert.equal(llmCalls, before, 'missing credentials must not call the LLM');
+          assert.equal(result.debug?.endpointWarming, true, 'the overlay needs the warming signal to use the relay');
+          assert.equal(llmCalls, before, 'desktop or standalone without credentials must leave the retry to the client');
         }
       } finally {
         if (child.exitCode === null && child.signalCode === null) {

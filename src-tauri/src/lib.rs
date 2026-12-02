@@ -479,9 +479,6 @@ fn read_api_env_var(name: &str) -> Option<String> {
 
 fn apply_optional_api_env(command: &mut Command) {
     for name in [
-        "OPENAI_API_KEY",
-        "OPENAI_MODEL",
-        "OPENAI_REASONING_EFFORT",
         "LANGFUSE_ENABLED",
         "LANGFUSE_PUBLIC_KEY",
         "LANGFUSE_SECRET_KEY",
@@ -2154,6 +2151,7 @@ fn start_time_parser_service(app: &AppHandle, start: SidecarStart) {
         .env("STATIC_API_KEY", &api_key)
         .env("NODE_ENV", "production")
         .env("HAMMER_APP_VERSION", env!("CARGO_PKG_VERSION"))
+        .env_remove("OPENAI_API_KEY")
         .stdin(Stdio::null())
         .stdout(stdout)
         .stderr(stderr);
