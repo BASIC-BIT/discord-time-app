@@ -34,7 +34,6 @@ if [ ! -f ".env" ]; then
     echo "🔧 Creating environment file..."
     cp env.example .env
     echo "📝 Please edit .env file with your actual values:"
-    echo "   - OPENAI_API_KEY: Your OpenAI API key"
     echo "   - STATIC_API_KEY: Your API authentication key"
     echo ""
     echo "   Example:"

@@ -151,13 +151,8 @@ updater/
 ```
 
 ### Environment Variables
-```bash
-# Optional - for development only
-VITE_OPENAI_API_KEY=your-api-key-here
 
-# Production - use backend API instead
-VITE_BACKEND_API_URL=https://your-api-server.com
-```
+The desktop app uses the signed-in Convex relay for OpenAI fallback. Configure the public Clerk and Convex settings for the build and keep the OpenAI credential on the relay. See [relay configuration](temporal-fallback-relay-design.md).
 
 ## 📊 Monitoring & Analytics
 
@@ -210,4 +205,4 @@ The application is **production-ready** pending only code signing and CI/CD setu
 ---
 
 **Status**: ✅ **Production Implementation Complete** - Ready for code signing and release
-**Next Milestone**: Code signing setup and first official release 
+**Next Milestone**: Code signing setup and first official release
