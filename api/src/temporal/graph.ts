@@ -797,27 +797,6 @@ export async function executeTemporalPlanPlannerOutput(
   });
 }
 
-export async function verifyTemporalParseResponseWithSemanticConsistencyGate(
-  request: TemporalParseRequest,
-  response: TemporalParseResponse,
-  options: Pick<TemporalGraphOptions, 'implementations' | 'openaiApiKey' | 'openaiModel' | 'openaiReasoningEffort' | 'langfuse' | 'onModelUsage'>,
-): Promise<TemporalSemanticConsistencyGateResult> {
-  if (options.openaiApiKey === undefined) {
-    return {
-      decision: 'uncertain',
-      confidence: 0,
-      reasonCodes: ['missing_openai_api_key'],
-      explanation: 'Semantic Consistency Gate skipped because OPENAI_API_KEY is not configured.',
-    };
-  }
-
-  const packet = await buildSemanticConsistencyGatePacket(request, response, options, {
-    solverStage: 'post_display_verification',
-    modelName: response.debug?.model ?? response.method,
-  });
-  return runSemanticConsistencyGate(request, options, packet);
-}
-
 async function runAgentGraph(
   request: TemporalParseRequest,
   options: TemporalGraphOptions,

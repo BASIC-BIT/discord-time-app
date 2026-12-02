@@ -479,11 +479,6 @@ fn read_api_env_var(name: &str) -> Option<String> {
 
 fn apply_optional_api_env(command: &mut Command) {
     for name in [
-        "LANGFUSE_ENABLED",
-        "LANGFUSE_PUBLIC_KEY",
-        "LANGFUSE_SECRET_KEY",
-        "LANGFUSE_BASE_URL",
-        "LANGFUSE_HOST",
         "TEMPORAL_FEATURE_DETERMINISTIC_PREFLIGHT",
         "TEMPORAL_FEATURE_ORDINAL_WEEKDAY_GRAMMAR",
         "TEMPORAL_FEATURE_PLAN_IR",

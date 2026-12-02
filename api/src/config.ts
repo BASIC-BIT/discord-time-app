@@ -16,22 +16,12 @@ export class Config {
    * Load configuration from environment variables
    */
   private loadConfig(): EnvConfig {
-    const langfusePublicKey = this.getOptionalEnvVar('LANGFUSE_PUBLIC_KEY');
-    const langfuseSecretKey = this.getOptionalEnvVar('LANGFUSE_SECRET_KEY');
     const modelCostConfigured = [
       'TEMPORAL_MODEL_INPUT_USD_PER_MILLION',
       'TEMPORAL_MODEL_OUTPUT_USD_PER_MILLION',
       'TEMPORAL_MODEL_FIXED_USD_PER_CALL',
     ].some((name) => this.getOptionalEnvVar(name) !== undefined);
     return {
-      // Desktop launches use the signed-in relay, including the development watcher.
-      OPENAI_API_KEY: process.env['HAMMER_APP_VERSION'] ? undefined : this.getOptionalEnvVar('OPENAI_API_KEY'),
-      OPENAI_MODEL: this.getEnvVar('OPENAI_MODEL', 'gpt-5.5'),
-      OPENAI_REASONING_EFFORT: this.getEnvVar('OPENAI_REASONING_EFFORT', 'low'),
-      LANGFUSE_ENABLED: this.getBooleanEnvVar('LANGFUSE_ENABLED', langfusePublicKey !== undefined && langfuseSecretKey !== undefined),
-      LANGFUSE_PUBLIC_KEY: langfusePublicKey,
-      LANGFUSE_SECRET_KEY: langfuseSecretKey,
-      LANGFUSE_BASE_URL: this.getOptionalEnvVar('LANGFUSE_BASE_URL') ?? this.getOptionalEnvVar('LANGFUSE_HOST'),
       STATIC_API_KEY: this.getEnvVar('STATIC_API_KEY', 'STATIC_KEY_123'),
       TEMPORAL_FEATURE_DETERMINISTIC_PREFLIGHT: this.getBooleanEnvVar('TEMPORAL_FEATURE_DETERMINISTIC_PREFLIGHT', false),
       TEMPORAL_FEATURE_ORDINAL_WEEKDAY_GRAMMAR: this.getBooleanEnvVar('TEMPORAL_FEATURE_ORDINAL_WEEKDAY_GRAMMAR', true),
@@ -103,11 +93,6 @@ export class Config {
    * Validate configuration
    */
   private validateConfig(): void {
-    // Validate OpenAI API key format when the agent path is configured.
-    if (this.config.OPENAI_API_KEY !== undefined && !this.config.OPENAI_API_KEY.startsWith('sk-')) {
-      throw new Error('OPENAI_API_KEY must start with "sk-"');
-    }
-
     // Validate port
     if (this.config.PORT < 1 || this.config.PORT > 65535) {
       throw new Error('PORT must be between 1 and 65535');
@@ -125,10 +110,6 @@ export class Config {
       )
     ) {
       throw new Error('Production requires an explicit TELEMETRY_HMAC_KEY distinct from STATIC_API_KEY');
-    }
-
-    if (this.config.LANGFUSE_ENABLED && (this.config.LANGFUSE_PUBLIC_KEY === undefined || this.config.LANGFUSE_SECRET_KEY === undefined)) {
-      throw new Error('LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY are required when LANGFUSE_ENABLED is true');
     }
 
     if (!this.isTemporalPlanIrInstructionPreset(this.config.TEMPORAL_PLAN_IR_ENDPOINT_INSTRUCTION_PRESET)) {
@@ -168,26 +149,6 @@ export class Config {
   /**
    * Get specific config values
    */
-  public get openaiApiKey(): string | undefined {
-    return this.config.OPENAI_API_KEY;
-  }
-
-  public get openaiModel(): string {
-    return this.config.OPENAI_MODEL;
-  }
-
-  public get openaiReasoningEffort(): string {
-    return this.config.OPENAI_REASONING_EFFORT;
-  }
-
-  public get langfuseEnabled(): boolean {
-    return this.config.LANGFUSE_ENABLED;
-  }
-
-  public get langfuseBaseUrl(): string | undefined {
-    return this.config.LANGFUSE_BASE_URL;
-  }
-
   public get staticApiKey(): string {
     return this.config.STATIC_API_KEY;
   }
@@ -278,13 +239,6 @@ export class Config {
    */
   public getSanitizedConfig(): Partial<EnvConfig> {
     return {
-      OPENAI_API_KEY: this.config.OPENAI_API_KEY === undefined ? 'not configured' : this.config.OPENAI_API_KEY.slice(0, 7) + '...',
-      OPENAI_MODEL: this.config.OPENAI_MODEL,
-      OPENAI_REASONING_EFFORT: this.config.OPENAI_REASONING_EFFORT,
-      LANGFUSE_ENABLED: this.config.LANGFUSE_ENABLED,
-      LANGFUSE_PUBLIC_KEY: this.config.LANGFUSE_PUBLIC_KEY === undefined ? 'not configured' : this.config.LANGFUSE_PUBLIC_KEY.slice(0, 7) + '...',
-      LANGFUSE_SECRET_KEY: this.config.LANGFUSE_SECRET_KEY === undefined ? 'not configured' : 'configured',
-      LANGFUSE_BASE_URL: this.config.LANGFUSE_BASE_URL,
       TEMPORAL_FEATURE_DETERMINISTIC_PREFLIGHT: this.config.TEMPORAL_FEATURE_DETERMINISTIC_PREFLIGHT,
       TEMPORAL_FEATURE_ORDINAL_WEEKDAY_GRAMMAR: this.config.TEMPORAL_FEATURE_ORDINAL_WEEKDAY_GRAMMAR,
       TEMPORAL_FEATURE_PLAN_IR: this.config.TEMPORAL_FEATURE_PLAN_IR,

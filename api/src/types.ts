@@ -178,13 +178,6 @@ export interface GenerationOutcomeRecord {
 
 // Environment variables interface
 export interface EnvConfig {
-  OPENAI_API_KEY: string | undefined;
-  OPENAI_MODEL: string;
-  OPENAI_REASONING_EFFORT: string;
-  LANGFUSE_ENABLED: boolean;
-  LANGFUSE_PUBLIC_KEY: string | undefined;
-  LANGFUSE_SECRET_KEY: string | undefined;
-  LANGFUSE_BASE_URL: string | undefined;
   STATIC_API_KEY: string;
   TEMPORAL_FEATURE_DETERMINISTIC_PREFLIGHT: boolean;
   TEMPORAL_FEATURE_ORDINAL_WEEKDAY_GRAMMAR: boolean;

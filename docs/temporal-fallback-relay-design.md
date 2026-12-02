@@ -63,7 +63,7 @@ In ignored `.env.local`, set `CONVEX_DEPLOYMENT`, `VITE_CONVEX_URL`, `VITE_CLERK
 
 Configure server-only `OPENAI_API_KEY`, `CLERK_JWT_ISSUER_DOMAIN`, and `CLERK_OAUTH_CLIENT_ID` through the Convex dashboard or `npx convex env set`. Never put the OpenAI key in a `VITE_` variable. Deploy development with `npx convex dev --once --typecheck enable`. Run `npm test`, `npm run build:api`, `npm run build`, and `cargo test --manifest-path src-tauri/Cargo.toml --locked hosted_auth::tests`.
 
-For desktop tests of the cloud route, leave the local API's `OPENAI_API_KEY` unset. A locally configured OpenAI key intentionally retains the existing direct fallback path.
+Desktop tests use the same signed-in relay as the installed app. Direct OpenAI credentials are used by the standalone eval and smoke scripts.
 
 ## Evidence and remaining acceptance
 
@@ -90,7 +90,7 @@ Development Convex `effervescent-oyster-428` serves the qualified model-first pa
 
 Release builds require dedicated public repository variables `RELEASE_CONVEX_URL`, `RELEASE_CLERK_ISSUER`, and `RELEASE_CLERK_OAUTH_CLIENT_ID`. These must select production services. Debug CI keeps its `VITE_*` configuration. The release gate rejects missing values and Clerk development issuers, so development settings cannot be inherited accidentally. Production setup and an actual release remain separate from this development relay.
 
-Detailed hosted usage rows are retained for 30 days, matching the sidecar default. A bounded daily Convex job deletes up to twice the shared daily refill rate in oldest expired rows (currently 200), covering a full burst plus a day of refill; lifetime per-user totals remain. Usage is per admitted attempt, not per caller-supplied request ID: a paid retry is another attempt and must not disappear from accounting. Rejected admission consumes no quota or usage row. Local OpenAI warmup attempts are marked in errors so the client does not pay for a second hosted attempt. Failed-result ambiguity diagnostics are generic, and clarification questions are returned only for actual clarification responses.
+Detailed hosted usage rows are retained for 30 days, matching the sidecar default. A bounded daily Convex job deletes up to twice the shared daily refill rate in oldest expired rows (currently 200), covering a full burst plus a day of refill; lifetime per-user totals remain. Usage is per admitted attempt, not per caller-supplied request ID: a paid retry is another attempt and must not disappear from accounting. Rejected admission consumes no quota or usage row. Failed-result ambiguity diagnostics are generic, and clarification questions are returned only for actual clarification responses.
 
 The saved Use AI parsing preference gates hosted fallback. Unknown or unreadable settings keep it disabled until settings load successfully. Native device polling accepts intervals from 1 to 60 seconds, caps each wait at the authorization deadline, and uses saturating backoff.
 
