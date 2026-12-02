@@ -429,9 +429,12 @@ For issues and questions:
 
 ## Changelog
 
+### Unreleased
+- The HTTP server no longer uses `OPENAI_API_KEY` or `TEMPORAL_FEATURE_SEMANTIC_CONSISTENCY_GATE`. Desktop fallback now uses the signed-in Luna relay. Standalone eval and live-smoke scripts retain direct model access.
+
 ### v1.0.0
 - Initial release
-- Local and hosted Plan-IR parsing
+- OpenAI GPT-4o-mini integration
 - SQLite usage logging
 - Rate limiting and authentication
 - Docker support

@@ -111,7 +111,6 @@ const parseRequestSchema = {
       properties: {
         deterministicPreflight: { type: 'boolean' },
         ordinalWeekdayGrammar: { type: 'boolean' },
-        semanticConsistencyGate: { type: 'boolean' },
         discordReferenceRouting: { type: 'boolean' },
         discordReferenceShadow: { type: 'boolean' }
       }
@@ -455,7 +454,6 @@ server.post<{ Body: ParseRequest }>('/parse', {
         ...config.temporalFeatures,
         ...(request.body.features?.deterministicPreflight === undefined ? {} : { deterministicPreflight: request.body.features.deterministicPreflight }),
         ...(request.body.features?.ordinalWeekdayGrammar === undefined ? {} : { ordinalWeekdayGrammar: request.body.features.ordinalWeekdayGrammar }),
-        ...(request.body.features?.semanticConsistencyGate === undefined ? {} : { semanticConsistencyGate: request.body.features.semanticConsistencyGate }),
         ...(request.body.features?.discordReferenceRouting === undefined ? {} : { discordReferenceRouting: request.body.features.discordReferenceRouting }),
         ...(request.body.features?.discordReferenceShadow === undefined ? {} : { discordReferenceShadow: request.body.features.discordReferenceShadow }),
       },

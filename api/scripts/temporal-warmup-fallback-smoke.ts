@@ -33,6 +33,7 @@ async function main() {
   let semanticPayloadChecks = 0;
   let slmCalls = 0;
   let slmReady = false;
+  let stallNextSlmRequest = false;
   let rejectNextValidation = false;
   let validationContradictions: string[] = [];
   const plan = parseTemporalPlanPlannerOutput({ outcome: 'plans', reason: 'Synthetic clock interpretation.', plans: [{
@@ -112,6 +113,10 @@ async function main() {
   });
   const slm = createServer((_request, response) => {
     slmCalls += 1;
+    if (stallNextSlmRequest) {
+      stallNextSlmRequest = false;
+      return;
+    }
     response.writeHead(slmReady ? 200 : 503, { 'content-type': 'application/json' });
     response.end(slmReady ? JSON.stringify({ choices: [{ message: { content: JSON.stringify(endpointPlan) } }] }) : 'warming');
   });
@@ -136,7 +141,6 @@ async function main() {
           TELEMETRY_HMAC_KEY: 'test-warmup-telemetry-key',
           OPENAI_API_KEY: 'sk-test-llm-key', OPENAI_MODEL: 'test-llm', OPENAI_BASE_URL: `${llmUrl}/v1`,
           TEMPORAL_FEATURE_PLAN_IR: 'true', TEMPORAL_FEATURE_DETERMINISTIC_PREFLIGHT: 'false',
-          TEMPORAL_FEATURE_SEMANTIC_CONSISTENCY_GATE: 'false',
           TEMPORAL_PLAN_IR_ENDPOINT_BASE_URL: slmUrl, TEMPORAL_PLAN_IR_ENDPOINT_MODEL: 'test-cold-slm',
           TEMPORAL_PLAN_IR_ENDPOINT_HOSTED: String(hosted),
           TEMPORAL_PLAN_IR_ENDPOINT_API: 'chat', TEMPORAL_PLAN_IR_ENDPOINT_WARMUP: String(warmupEnabled),
@@ -151,9 +155,11 @@ async function main() {
           assert(child.exitCode === null && Date.now() < deadline, output);
           await new Promise(resolve => setTimeout(resolve, 20));
         }
+        const requestId = 'warmup-fallback-test';
+        const headers = { 'content-type': 'application/json', 'x-api-key': 'test-local-key', 'x-api-version': '1' };
         const parse = (text: string) => fetch(`${apiUrl}/parse`, {
-          method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'test-local-key', 'x-api-version': '1' },
-          body: JSON.stringify({ requestId: 'warmup-fallback-test', text, tz: 'America/Indianapolis', now: '2026-11-18T21:18:11.689Z', features: { deterministicPreflight: false } }),
+          method: 'POST', headers,
+          body: JSON.stringify({ requestId, text, tz: 'America/Indianapolis', now: '2026-11-18T21:18:11.689Z', features: { deterministicPreflight: false } }),
           signal: AbortSignal.timeout(10_000),
         });
         if (warmupEnabled && !warming) {
@@ -194,6 +200,22 @@ async function main() {
           assert.equal(noCandidate.status, 400);
           assert.equal((await noCandidate.json()).error, 'Could not parse time expression');
           assert.equal(llmCalls, before, 'the sidecar leaves the hosted retry to the desktop client');
+          if (hosted && !warmupEnabled) {
+            stallNextSlmRequest = true;
+            const pending = parse('5pm');
+            const cancellationDeadline = Date.now() + 5_000;
+            while (stallNextSlmRequest) {
+              assert(Date.now() < cancellationDeadline, 'Plan-IR request did not reach the fixture');
+              await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            const cancellation = await fetch(`${apiUrl}/parse/cancel`, {
+              method: 'POST', headers, body: JSON.stringify({ requestId }), signal: AbortSignal.timeout(5_000),
+            });
+            assert.equal((await cancellation.json()).cancelled, true);
+            const cancelled = await pending;
+            assert.equal(cancelled.status, 499);
+            assert.equal((await cancelled.json()).error, 'cancelled');
+          }
           continue;
         }
         const timezoneQuestion = await parse('tomorrow 5pm CST');
