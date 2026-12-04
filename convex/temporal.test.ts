@@ -75,6 +75,19 @@ test('enforces the install, global guest and monthly quotas before Luna', async 
   expect(parseTemporalExpression).toHaveBeenCalledTimes(2);
 });
 
+test('new install IDs share a deployment-wide guest burst limit', async () => {
+  const t = convexTest(schema, modules);
+  rateLimiter.register(t);
+  await t.run(async ctx => { expect((await limits.limit(ctx, 'guestGlobalBurst', { count: 100 })).ok).toBe(true); });
+  const another = { ...guestArgs, installId: '210f752b-1dd0-495a-808d-cb999c280d2c' };
+  for (const request of [guestArgs, another]) {
+    await expect(t.action(api.temporal.parse, request)).rejects.toMatchObject({ data: { code: 'rate_limited' } });
+  }
+  expect(parseTemporalExpression).not.toHaveBeenCalled();
+  vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
+  await expect(t.withIdentity({ subject: 'separate-account' }).action(api.temporal.parse, guestArgs)).resolves.toMatchObject({ epoch: 1806249600 });
+});
+
 test('bounds paid guest provider requests and output', async () => {
   const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}'));
   try {
@@ -91,12 +104,12 @@ test('bounds paid guest provider requests and output', async () => {
     expect(new Headers(provider.mock.calls[0]![1]!.headers).get('content-length')).toBeNull();
     expect(new Headers(provider.mock.calls[0]![1]!.headers).get('content-type')).toBe('application/json');
     const onLimit = vi.fn();
-    await expect(guestModelFetch(onLimit)(url, { body: 'invalid' })).rejects.toThrow('limit exceeded');
-    expect(onLimit).toHaveBeenCalledOnce();
+    await expect(guestModelFetch(onLimit)(url, { body: 'invalid' })).rejects.toThrow('Invalid guest model request JSON');
+    expect(onLimit).not.toHaveBeenCalled();
     provider.mockImplementationOnce(async () => Response.json({ incomplete_details: { reason: 'max_output_tokens' } }));
     const response = await guestModelFetch(onLimit)(url, { body: '{}' });
     expect(await response.json()).toEqual({ incomplete_details: { reason: 'max_output_tokens' } });
-    expect(onLimit).toHaveBeenCalledTimes(2);
+    expect(onLimit).toHaveBeenCalledOnce();
   } finally { provider.mockRestore(); }
 });
 

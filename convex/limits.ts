@@ -11,6 +11,7 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
   fallback: { kind: 'token bucket', rate: 10, period: MINUTE, capacity: 3 },
   guestBurst: { kind: 'token bucket', rate: 10, period: MINUTE, capacity: 10 },
   guestInstallDaily: { kind: 'fixed window', rate: GUEST_REQUESTS_PER_INSTALL_PER_DAY, period: DAY, start: 0 },
+  guestGlobalBurst: { kind: 'token bucket', rate: GUEST_REQUESTS_PER_DAY, period: DAY, capacity: 100 },
   guestDaily: { kind: 'fixed window', rate: GUEST_REQUESTS_PER_DAY, period: DAY, start: 0 },
   fallbackDaily: { kind: 'token bucket', rate: SHARED_REQUESTS_PER_DAY, period: DAY, capacity: SHARED_REQUESTS_PER_DAY },
 });
@@ -41,6 +42,10 @@ export const admit = internalMutation({
       const daily = await rateLimiter.limit(ctx, 'guestDaily');
       if ((budget?.requests ?? 0) >= monthlyLimit || !daily.ok) {
         throw new ConvexError({ code: 'shared_limit', message: 'Guest smart parsing has reached its shared limit. Try again later or sign in.' });
+      }
+      const globalBurst = await rateLimiter.limit(ctx, 'guestGlobalBurst');
+      if (!globalBurst.ok) {
+        throw new ConvexError({ code: 'rate_limited', message: 'Guest smart parsing is busy. Wait a few seconds, then try again.' });
       }
       if (budget) await ctx.db.patch(budget._id, { requests: budget.requests + 1 });
       else await ctx.db.insert('guestBudget', { month, requests: 1 });

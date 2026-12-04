@@ -23,14 +23,15 @@ export function guestModelFetch(onLimit?: () => void): typeof fetch {
       onLimit?.();
       return new Error('Guest model request limit exceeded.');
     };
-    if (++calls > GUEST_MAX_MODEL_REQUESTS || typeof init?.body !== 'string' || init.body.length > GUEST_MAX_PROVIDER_REQUEST_BYTES) {
+    if (typeof init?.body !== 'string') throw new TypeError('Unsupported guest model request body.');
+    if (++calls > GUEST_MAX_MODEL_REQUESTS || init.body.length > GUEST_MAX_PROVIDER_REQUEST_BYTES) {
       throw limitExceeded();
     }
     let body: string;
     try {
       body = JSON.stringify({ ...JSON.parse(init.body), max_output_tokens: GUEST_MAX_OUTPUT_TOKENS });
     } catch {
-      throw limitExceeded();
+      throw new TypeError('Invalid guest model request JSON.');
     }
     if (new TextEncoder().encode(body).length > GUEST_MAX_PROVIDER_REQUEST_BYTES) throw limitExceeded();
     const headers = new Headers(init.headers);
