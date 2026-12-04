@@ -63,9 +63,11 @@ const guestResult: TemporalParseResponse = {
 test('rejects disabled and malformed guest requests ahead of Luna', async () => {
   const t = convexTest(schema, modules);
   rateLimiter.register(t);
+  await expect(t.query(api.limits.guestFallbackEnabled)).resolves.toBe(true);
   await expect(t.action(api.temporal.parse, { ...guestArgs, installId: installId + '\n' })).rejects.toMatchObject({ data: { code: 'guest_invalid' } });
   await expect(t.action(api.temporal.parse, { ...guestArgs, text: 'x'.repeat(1025) })).rejects.toMatchObject({ data: { code: 'guest_input_limit' } });
   vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '');
+  await expect(t.query(api.limits.guestFallbackEnabled)).resolves.toBe(false);
   await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'sign_in_required' } });
   expect(parseTemporalExpression).not.toHaveBeenCalled();
 });

@@ -47,6 +47,12 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
   });
   const args = { text, tz, now, requestId };
   const parse = async () => {
+    if (!token) {
+      // Check the rollout switch before sending any expression or install ID.
+      const enabled = await client.query(api.limits.guestFallbackEnabled, {});
+      if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+      if (!enabled) throw new TimeParserAPIError('Sign in to use smart parsing while guest access is disabled.', 401, 'sign_in_required');
+    }
     try {
       return await client.action(api.temporal.parse, installId ? { ...args, installId } : args);
     } catch (error) {
