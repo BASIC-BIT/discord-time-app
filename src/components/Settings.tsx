@@ -388,7 +388,7 @@ export function Settings({ onClose }: SettingsProps) {
                 checked={settings.use_llm_parsing}
                 onChange={(e) => handleSettingChange('use_llm_parsing', e.target.checked)}
               />
-              <span>Use AI parsing for better time understanding</span>
+              <span>Use cloud AI fallback (may send your expression and time context to Convex and OpenAI)</span>
             </label>
             <label className="setting-item">
               <input

@@ -193,6 +193,13 @@ test('reports upstream output exhaustion as a guest processing limit', async () 
     await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({
       data: { code: 'guest_model_limit', message: expect.stringContaining('could not finish') },
     });
+    vi.mocked(parseTemporalExpression).mockImplementationOnce(async params => {
+      await params.openaiFetch!('https://api.openai.com/v1/responses', { body: '{}' });
+      return { ...guestResult, epoch: undefined, status: 'needs_clarification', clarificationQuestion: 'Which time zone?' };
+    });
+    await expect(t.action(api.temporal.parse, guestArgs)).resolves.toMatchObject({
+      status: 'needs_clarification', clarificationQuestion: 'Which time zone?',
+    });
   } finally { provider.mockRestore(); }
 });
 

@@ -13,7 +13,7 @@ vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ readText: vi.fn(), writ
 vi.mock('@tauri-apps/plugin-notification', () => ({ sendNotification: vi.fn() }));
 vi.mock('../lib/stats', () => ({ initStats: vi.fn(), getFormatStats: vi.fn(async () => []), getMostUsedFormatIndex: () => 0, incrementFormatUsage: vi.fn() }));
 vi.mock('../lib/hosted-parser', () => ({ canUseHostedFallback: (error: unknown) => fake.eligible && !(error && typeof error === 'object' && 'code' in error && error.code === 'needs_clarification'), parseHostedTime: fake.hosted }));
-vi.mock('../lib/hosted-auth', () => ({ getHostedAuthStatus: fake.authStatus }));
+vi.mock('../lib/hosted-auth', () => ({ getHostedAuthStatus: fake.authStatus, hostedConfigured: true }));
 vi.mock('./HostedAccount', () => ({ HostedAccount: () => <section aria-label="Account">Browser approval</section> }));
 vi.mock('../lib/api-client', async importOriginal => ({
   ...await importOriginal<typeof import('../lib/api-client')>(),
@@ -32,6 +32,14 @@ beforeEach(() => {
   fake.parse.mockRejectedValue(new Error('cold endpoint'));
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); });
+it('discloses the cloud fallback before typing', async () => {
+  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
+  const input = container.querySelector('textarea')!;
+  expect(input.getAttribute('aria-describedby')).toBe('smart-parsing-privacy');
+  expect(container.querySelector('#smart-parsing-privacy')?.textContent).toContain('Convex and OpenAI');
+  expect(fake.hosted).not.toHaveBeenCalled();
+});
+
 it('shows fallback progress through a slow request and removes warmup messaging after success', async () => {
   let complete!: (value: unknown) => void;
   fake.hosted.mockImplementation(() => new Promise(resolve => { complete = resolve; }));

@@ -165,7 +165,7 @@ export const parse = action({
         },
       });
       deadline.throwIfAborted();
-      if (guard.limit && (result.status !== 'resolved' || !result.validation.passed)) throw guestLimitError();
+      if (guard.limit && result.status !== 'needs_clarification' && (result.status !== 'resolved' || !result.validation.passed)) throw guestLimitError();
       // Parser additions are private until explicitly included here and in the return validator.
       return {status:result.status,confidence:result.confidence,method:result.method,assumptions:[],
         ...(result.status==='resolved'?{

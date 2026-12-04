@@ -12,6 +12,7 @@ import { getUserTimezone } from '../lib/prompt';
 import { createAPIClient, TimeParserAPIError, TimeParserTimeoutError, TimeParserUnavailableError, type ParseAlternative, type ParseRangeResult, type ParseResponse } from '../lib/api-client';
 import { parseFallback } from '../lib/parse';
 import { canUseHostedFallback, parseHostedTime } from '../lib/hosted-parser';
+import { hostedConfigured } from '../lib/hosted-auth';
 import { loadClipboardText } from '../lib/clipboard';
 import { HostedAccount } from './HostedAccount';
 import { resolveTimeZone, applyTimeZoneChoice } from '../../api/src/temporal/timezones';
@@ -798,6 +799,7 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
             : hasResolvedResult
               ? 'ready'
               : 'idle';
+  const showCloudDisclosure = draft === null && useLlmParsing && hostedConfigured;
   const footerHint = draft !== null ? 'Tab to move • Enter to use date/time • Esc to cancel' : hasSelectableClarification
     ? '←→/Tab or 1-9/0 to choose • Enter to use • Esc to close'
     : hasClarification
@@ -1028,6 +1030,7 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
           ref={textareaRef}
           disabled={draft !== null}
           aria-label="Time expression"
+          aria-describedby={showCloudDisclosure ? 'smart-parsing-privacy' : undefined}
           value={inputText}
           onChange={event => handleInputChange(event.target.value)}
           placeholder="Enter date/time (e.g., 'tomorrow at 2pm', 'next Friday')"
@@ -1148,6 +1151,11 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
             Smart parsing is warming up. You can keep typing.
           </div>
         </div>
+        {showCloudDisclosure && (
+          <p className="cloud-disclosure" id="smart-parsing-privacy">
+            Smart fallback may send your expression, time zone, and reference time to Convex and OpenAI.
+          </p>
+        )}
         <span className="hint">{footerHint}</span>
       </div>
     </div>
