@@ -9,6 +9,10 @@ export default defineSchema({
     inputTokens: v.number(),
     outputTokens: v.number(),
   }).index('by_identity', ['identity']),
+  guestInstalls: defineTable({
+    installId: v.string(),
+    lastSeenAt: v.number(),
+  }).index('by_install', ['installId']).index('by_last_seen', ['lastSeenAt']),
   guestBudget: defineTable({
     month: v.string(),
     requests: v.number(),

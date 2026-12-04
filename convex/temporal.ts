@@ -101,6 +101,11 @@ export const parse = action({
       await ctx.runMutation(internal.limits.admit, guest ? { installId } : {});
     } catch (error) {
       if (error instanceof ConvexError) throw error;
+      if (error && typeof error === 'object' && 'data' in error && error.data && typeof error.data === 'object'
+        && 'code' in error.data && 'message' in error.data && typeof error.data.message === 'string'
+        && (error.data.code === 'sign_in_required' || error.data.code === 'rate_limited' || error.data.code === 'shared_limit')) {
+        throw new ConvexError({ code: error.data.code, message: error.data.message });
+      }
       console.warn('Smart parsing admission failed', { name: error instanceof Error ? error.name : 'UnknownError' });
       throw new ConvexError({ code: 'admission_unavailable', message: 'Smart parsing is temporarily unavailable. Try again shortly.' });
     }
@@ -113,7 +118,7 @@ export const parse = action({
     let usageComplete = true;
     let guestLimitReached = false;
     const guestLimitError = () => new ConvexError({
-      code: 'guest_model_limit', message: 'Guest smart parsing reached its processing limit. Try a simpler expression or sign in.',
+      code: 'guest_model_limit', message: 'Guest smart parsing reached its processing limit. Try a simpler expression.',
     });
     try {
       result = await parseTemporalExpression({

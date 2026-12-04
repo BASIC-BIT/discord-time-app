@@ -6,6 +6,7 @@ import { RateLimiter, MINUTE, DAY } from '@convex-dev/rate-limiter';
 export const SHARED_REQUESTS_PER_DAY = 100;
 const GUEST_REQUESTS_PER_INSTALL_PER_DAY = 100;
 const GUEST_REQUESTS_PER_DAY = 10_000;
+const GUEST_INSTALL_RETENTION = 2 * DAY;
 
 export const rateLimiter = new RateLimiter(components.rateLimiter, {
   fallback: { kind: 'token bucket', rate: 10, period: MINUTE, capacity: 3 },
@@ -31,7 +32,7 @@ export const admit = internalMutation({
       const monthlyLimit = Math.min(configuredLimit, 31 * GUEST_REQUESTS_PER_DAY);
       const install = await rateLimiter.limit(ctx, 'guestInstallDaily', { key: installId });
       if (!install.ok) {
-        throw new ConvexError({ code: 'shared_limit', message: 'This install has reached its daily smart parsing limit. Try again tomorrow or sign in.' });
+        throw new ConvexError({ code: 'shared_limit', message: 'This install has reached its daily smart parsing limit. Try again tomorrow.' });
       }
       const burst = await rateLimiter.limit(ctx, 'guestBurst', { key: installId });
       if (!burst.ok) {
@@ -41,14 +42,26 @@ export const admit = internalMutation({
       const budget = await ctx.db.query('guestBudget').withIndex('by_month', q => q.eq('month', month)).unique();
       const daily = await rateLimiter.limit(ctx, 'guestDaily');
       if ((budget?.requests ?? 0) >= monthlyLimit || !daily.ok) {
-        throw new ConvexError({ code: 'shared_limit', message: 'Guest smart parsing has reached its shared limit. Try again later or sign in.' });
+        throw new ConvexError({ code: 'shared_limit', message: 'Guest smart parsing has reached its shared limit. Try again later.' });
       }
       const globalBurst = await rateLimiter.limit(ctx, 'guestGlobalBurst');
-      if (!globalBurst.ok) {
+      const monthlyPace = await rateLimiter.limit(ctx, 'guestMonthlyPace', {
+        config: {
+          kind: 'token bucket',
+          rate: monthlyLimit,
+          period: 31 * DAY,
+          capacity: Math.min(100, Math.max(10, Math.ceil(monthlyLimit / 31))),
+        },
+      });
+      if (!globalBurst.ok || !monthlyPace.ok) {
         throw new ConvexError({ code: 'rate_limited', message: 'Guest smart parsing is busy. Wait a few seconds, then try again.' });
       }
       if (budget) await ctx.db.patch(budget._id, { requests: budget.requests + 1 });
       else await ctx.db.insert('guestBudget', { month, requests: 1 });
+      const lastSeenAt = Date.now();
+      const guest = await ctx.db.query('guestInstalls').withIndex('by_install', q => q.eq('installId', installId)).unique();
+      if (guest) await ctx.db.patch(guest._id, { lastSeenAt });
+      else await ctx.db.insert('guestInstalls', { installId, lastSeenAt });
       return null;
     }
     const limit = await rateLimiter.limit(ctx, 'fallback', { key: identity.tokenIdentifier });
@@ -57,6 +70,21 @@ export const admit = internalMutation({
     if (!daily.ok) {
       console.warn('shared_daily_limit_reached');
       throw new ConvexError({ code: 'shared_limit', message: 'Smart parsing has reached its shared daily limit. Try again later.' });
+    }
+    return null;
+  },
+});
+
+export const pruneGuestInstalls = internalMutation({
+  args: {},
+  returns: v.null(),
+  handler: async ctx => {
+    const cutoff = Date.now() - GUEST_INSTALL_RETENTION;
+    const expired = await ctx.db.query('guestInstalls').withIndex('by_last_seen', q => q.lt('lastSeenAt', cutoff)).take(100);
+    for (const guest of expired) {
+      await rateLimiter.reset(ctx, 'guestBurst', { key: guest.installId });
+      await rateLimiter.reset(ctx, 'guestInstallDaily', { key: guest.installId });
+      await ctx.db.delete(guest._id);
     }
     return null;
   },

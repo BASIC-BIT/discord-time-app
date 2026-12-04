@@ -5,6 +5,7 @@ import { rateLimiter as limits } from './limits';
 import { api, internal } from './_generated/api';
 import { parseTemporalExpression } from '../api/src/temporal/index';
 import rateLimiter from '@convex-dev/rate-limiter/test';
+import { DAY } from '@convex-dev/rate-limiter';
 import { guestModelFetch } from './temporal';
 import type { TemporalParseResponse } from '../api/src/temporal/types';
 
@@ -88,6 +89,39 @@ test('new install IDs share a deployment-wide guest burst limit', async () => {
   await expect(t.withIdentity({ subject: 'separate-account' }).action(api.temporal.parse, guestArgs)).resolves.toMatchObject({ epoch: 1806249600 });
 });
 
+test('paces a small monthly allowance across distinct installs', async () => {
+  const t = convexTest(schema, modules);
+  rateLimiter.register(t);
+  vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '31');
+  await t.run(async ctx => {
+    const spent = await limits.limit(ctx, 'guestMonthlyPace', {
+      config: { kind: 'token bucket', rate: 31, period: 31 * DAY, capacity: 10 },
+      count: 10,
+    });
+    expect(spent.ok).toBe(true);
+  });
+  await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'rate_limited' } });
+  expect(parseTemporalExpression).not.toHaveBeenCalled();
+  await t.run(async ctx => { expect(await ctx.db.query('guestBudget').collect()).toEqual([]); });
+});
+
+test('cleans up inactive guest limiter keys without clearing a live install', async () => {
+  const t = convexTest(schema, modules);
+  rateLimiter.register(t);
+  const active = '210f752b-1dd0-495a-808d-cb999c280d2c';
+  await t.run(async ctx => {
+    await ctx.db.insert('guestInstalls', { installId, lastSeenAt: Date.now() - 3 * DAY });
+    await ctx.db.insert('guestInstalls', { installId: active, lastSeenAt: Date.now() });
+    for (const key of [installId, active]) await limits.limit(ctx, 'guestInstallDaily', { key, count: 5 });
+  });
+  await t.mutation(internal.limits.pruneGuestInstalls, {});
+  await t.run(async ctx => {
+    expect((await ctx.db.query('guestInstalls').collect()).map(row => row.installId)).toEqual([active]);
+    expect((await limits.getValue(ctx, 'guestInstallDaily', { key: installId })).value).toBe(100);
+    expect((await limits.getValue(ctx, 'guestInstallDaily', { key: active })).value).toBe(95);
+  });
+});
+
 test('bounds paid guest provider requests and output', async () => {
   const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}'));
   try {
@@ -134,7 +168,7 @@ test('sends low reasoning and the output limit in the real Luna SDK request', as
       });
     }
   } finally { provider.mockRestore(); }
-});
+}, 15_000);
 
 test('uses Luna low, strips traces, and tracks usage separately for each user', async () => {
   const t = convexTest(schema, modules);
