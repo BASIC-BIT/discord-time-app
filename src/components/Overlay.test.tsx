@@ -315,6 +315,18 @@ it('keeps the local error and offers sign-in while guest access is disabled', as
   expect(container.querySelector('[aria-label="Account"]')).toBe(account);
 });
 
+it('offers optional sign-in when a signed-out guest hits the shared quota', async () => {
+  fake.hosted.mockRejectedValue(new TimeParserAPIError('Guest smart parsing is busy. Try again later.', 429, 'shared_limit',
+    undefined, undefined, false, false, false, true));
+  await act(async()=>root.render(<Overlay openToken={0} onClose={()=>{}} />));
+  const input=container.querySelector('textarea')!;
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'5pms');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  await act(async()=>vi.advanceTimersByTimeAsync(1200));
+  expect(container.querySelector('.status-line')?.textContent).toContain('Try again later');
+  expect(container.querySelector('[aria-label="Account"]')).not.toBeNull();
+  expect([...container.querySelectorAll('button')].some(button=>button.textContent==='Try smart parsing again')).toBe(false);
+});
+
 it.each([
   ['Smart parsing took too long.', 504, 'parse_timeout'],
   ['Smart parsing has reached its shared daily limit.', 429, 'shared_limit'],

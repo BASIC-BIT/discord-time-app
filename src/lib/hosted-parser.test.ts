@@ -79,6 +79,14 @@ test('relay auth and throttle rejections remain actionable', async () => {
   }
 });
 
+test('guest quotas offer the separate signed-in pool without asking authenticated callers to sign in', async () => {
+  fake.action.mockRejectedValue(new ConvexError({ code: 'shared_limit', message: 'Try later.' }));
+  fake.getToken.mockResolvedValueOnce(null);
+  for (const offerSignIn of [true, false]) {
+    await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).rejects.toMatchObject({ code: 'shared_limit', offerSignIn });
+  }
+});
+
 test('validated results skip redundant overlay verification', async () => {
   const result = await parseHostedTime('test', 'UTC', now, 'id', new AbortController().signal);
   expect(fake.action).toHaveBeenCalledWith(expect.anything(), { text: 'test', tz: 'UTC', now, requestId: 'id', installId: expect.any(String) });

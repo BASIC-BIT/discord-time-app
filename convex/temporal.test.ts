@@ -147,6 +147,21 @@ test('bounds paid guest provider requests and output', async () => {
   } finally { provider.mockRestore(); }
 });
 
+test('reports upstream output exhaustion as a guest processing limit', async () => {
+  const t = convexTest(schema, modules);
+  rateLimiter.register(t);
+  const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ incomplete_details: { reason: 'max_output_tokens' } }));
+  try {
+    vi.mocked(parseTemporalExpression).mockImplementationOnce(async params => {
+      await params.openaiFetch!('https://api.openai.com/v1/responses', { body: '{}' });
+      return { ...guestResult, epoch: undefined, status: 'failed', validation: { passed: false, checks: [], warnings: [] } };
+    });
+    await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({
+      data: { code: 'guest_model_limit', message: expect.stringContaining('could not finish') },
+    });
+  } finally { provider.mockRestore(); }
+});
+
 test('sends low reasoning and the output limit in the real Luna SDK request', async () => {
   const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
     JSON.stringify({ error: { message: 'Synthetic provider failure', type: 'invalid_request_error' } }),
@@ -234,7 +249,7 @@ test('one account cannot exhaust the reserved signed-in pool', async () => {
     const identity = await ctx.auth.getUserIdentity();
     expect((await limits.limit(ctx, 'fallbackAccountDaily', { key: identity!.tokenIdentifier, count: 25 })).ok).toBe(true);
   });
-  await expect(a.action(api.temporal.parse, args)).rejects.toMatchObject({ data: { code: 'shared_limit', message: expect.stringContaining('This account') } });
+  await expect(a.mutation(internal.limits.admit, { eligibleForGuestFallback: true })).rejects.toMatchObject({ data: { code: 'shared_limit', message: expect.stringContaining('This account') } });
   expect(parseTemporalExpression).not.toHaveBeenCalled();
   vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
   await expect(b.action(api.temporal.parse, args)).resolves.toMatchObject({ epoch: 1806249600 });
@@ -248,13 +263,15 @@ test('guest-funded account requests obey the guest limits and count in account u
     const identity = await ctx.auth.getUserIdentity();
     expect((await limits.limit(ctx, 'fallbackAccountDaily', { key: identity!.tokenIdentifier, count: 25 })).ok).toBe(true);
   });
+  vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
   vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '0');
-  await expect(user.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'shared_limit', message: expect.stringContaining('This account') } });
+  await expect(user.action(api.temporal.parse, guestArgs)).resolves.toMatchObject({ epoch: 1806249600 });
+  vi.clearAllMocks();
   vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '1');
   vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
   await expect(user.action(api.temporal.parse, guestArgs)).resolves.toMatchObject({ epoch: 1806249600 });
   await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'shared_limit' } });
-  expect(await user.query(api.usage.mine, {})).toMatchObject({ requests: 1 });
+  expect(await user.query(api.usage.mine, {})).toMatchObject({ requests: 2 });
   expect(parseTemporalExpression).toHaveBeenCalledOnce();
   expect(parseTemporalExpression).toHaveBeenCalledWith(expect.objectContaining({ openaiFetch: expect.any(Function) }));
 });
@@ -310,6 +327,34 @@ test('one account can continue beyond twenty spaced attempts without a personal 
     await t.withIdentity({subject: 'another-user'}).action(api.temporal.parse, args);
     expect(parseTemporalExpression).toHaveBeenCalledTimes(22);
   } finally { clock.mockRestore(); }
+});
+
+test('drains expired usage across batches while preserving recent rows', async () => {
+  const t = convexTest(schema, modules);
+  rateLimiter.register(t);
+  vi.useFakeTimers();
+  try {
+    const now = Date.now();
+    vi.setSystemTime(now - 31 * DAY);
+    const userId = await t.run(async ctx => {
+      const id = await ctx.db.insert('users', { identity: 'backlog', lastSeenAt: now, requests: 251, inputTokens: 0, outputTokens: 0 });
+      for (let index = 0; index < 251; index++) {
+        await ctx.db.insert('usage', { userId: id, requestId: String(index), model: 'test', status: 'resolved', durationMs: 0, inputLength: 0, inputTokens: 0, outputTokens: 0 });
+      }
+      return id;
+    });
+    vi.setSystemTime(now);
+    await t.run(async ctx => {
+      await ctx.db.insert('usage', { userId, requestId: 'recent', model: 'test', status: 'resolved', durationMs: 0, inputLength: 0, inputTokens: 0, outputTokens: 0 });
+    });
+    await t.mutation(internal.usage.prune, {});
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    await t.run(async ctx => {
+      expect((await ctx.db.query('usage').collect()).map(row => row.requestId)).toEqual(['recent']);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 test('retains 30 days of attempt rows while preserving lifetime usage totals', async () => {

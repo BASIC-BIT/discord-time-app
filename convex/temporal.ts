@@ -15,12 +15,12 @@ const GUEST_MAX_MODEL_REQUESTS = 4;
 const GUEST_MAX_PROVIDER_REQUEST_BYTES = 32_768;
 const GUEST_MAX_OUTPUT_TOKENS = 2_048;
 
-export function guestModelFetch(onLimit?: () => void): typeof fetch {
+export function guestModelFetch(onLimit?: (reason: 'budget' | 'output') => void): typeof fetch {
   let calls = 0;
   return async (input, init) => {
     if (!String(input).endsWith('/responses')) throw new Error('Guest model requests require the Responses API.');
     const limitExceeded = () => {
-      onLimit?.();
+      onLimit?.('budget');
       return new Error('Guest model request limit exceeded.');
     };
     if (typeof init?.body !== 'string') throw new TypeError('Unsupported guest model request body.');
@@ -39,7 +39,7 @@ export function guestModelFetch(onLimit?: () => void): typeof fetch {
     const response = await fetch(input, { ...init, headers, body });
     if (response.ok) {
       const parsed = await response.clone().json().catch(() => null);
-      if (parsed?.incomplete_details?.reason === 'max_output_tokens') onLimit?.();
+      if (parsed?.incomplete_details?.reason === 'max_output_tokens') onLimit?.('output');
     }
     return response;
   };
@@ -102,14 +102,15 @@ export const parse = action({
     catch { throw new ConvexError('Invalid timezone.'); }
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) throw new ConvexError('Hosted parsing is not configured yet.');
+    const eligibleForGuestFallback = validInstall && args.text.length <= GUEST_INPUT_LIMIT;
     const admit = async (useGuestQuota: boolean) => {
       try {
-        await ctx.runMutation(internal.limits.admit, useGuestQuota ? { guestInstallId: installId } : {});
+        await ctx.runMutation(internal.limits.admit, useGuestQuota ? { guestInstallId: installId } : { eligibleForGuestFallback });
       } catch (error) {
         if (error instanceof ConvexError) throw error;
         if (error && typeof error === 'object' && 'data' in error && error.data && typeof error.data === 'object'
           && 'code' in error.data && 'message' in error.data && typeof error.data.message === 'string'
-          && (error.data.code === 'sign_in_required' || error.data.code === 'rate_limited' || error.data.code === 'shared_limit')) {
+          && (error.data.code === 'sign_in_required' || error.data.code === 'rate_limited' || error.data.code === 'shared_limit' || error.data.code === 'admission_unavailable')) {
           throw new ConvexError({ code: error.data.code, message: error.data.message });
         }
         console.warn('Smart parsing admission failed', { name: error instanceof Error ? error.name : 'UnknownError' });
@@ -120,7 +121,7 @@ export const parse = action({
       await admit(guest);
     } catch (error) {
       const code = admissionCode(error);
-      if (guest || !validInstall || args.text.length > GUEST_INPUT_LIMIT || (code !== 'rate_limited' && code !== 'shared_limit')) throw error;
+      if (guest || !eligibleForGuestFallback || (code !== 'rate_limited' && code !== 'shared_limit')) throw error;
       try {
         await admit(true);
         guest = true;
@@ -136,16 +137,19 @@ export const parse = action({
     let inputTokens = 0;
     let outputTokens = 0;
     let usageComplete = true;
-    let guestLimitReached = false;
+    const guard: { limit?: 'budget' | 'output' } = {};
     const guestLimitError = () => new ConvexError({
-      code: 'guest_model_limit', message: 'Guest smart parsing reached its processing limit. Try a simpler expression.',
+      code: 'guest_model_limit',
+      message: guard.limit === 'output'
+        ? 'Smart parsing could not finish its answer. Try a shorter expression.'
+        : 'Smart parsing reached its processing limit. Try a simpler expression.',
     });
     try {
       result = await parseTemporalExpression({
         text: args.text, timeZone: args.tz, referenceInstant: args.now,
         requestId: args.requestId, openaiApiKey: apiKey,
         openaiModel: MODEL, openaiReasoningEffort: 'low',
-        ...(guest ? { openaiFetch: guestModelFetch(() => { guestLimitReached = true; }) } : {}),
+        ...(guest ? { openaiFetch: guestModelFetch(reason => { guard.limit = reason; }) } : {}),
         features: { planIr: true, deterministicPreflight: false, discordReferenceRouting: true },
         signal: deadline,
         deadlineMs: started + 30_000,
@@ -156,7 +160,7 @@ export const parse = action({
         },
       });
       deadline.throwIfAborted();
-      if (guestLimitReached && (result.status !== 'resolved' || !result.validation.passed)) throw guestLimitError();
+      if (guard.limit && (result.status !== 'resolved' || !result.validation.passed)) throw guestLimitError();
       // Parser additions are private until explicitly included here and in the return validator.
       return {status:result.status,confidence:result.confidence,method:result.method,assumptions:[],
         ...(result.status==='resolved'?{
@@ -179,7 +183,7 @@ export const parse = action({
       console.error('Hosted parsing failed', { requestId: args.requestId, name: error instanceof Error ? error.name : 'UnknownError',
         status: error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : null });
       if (deadline.aborted) throw new ConvexError({ code: 'parse_timeout', message: 'Smart parsing took too long. Try rewording the expression or choose the date and time.' });
-      if (guestLimitReached) throw guestLimitError();
+      if (guard.limit) throw guestLimitError();
       throw new ConvexError('Hosted parsing is unavailable. Try again shortly.');
     } finally {
       const status = deadline.aborted ? 'timeout' : result?.status ?? 'error';

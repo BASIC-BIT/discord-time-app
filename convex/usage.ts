@@ -1,6 +1,8 @@
 import { v } from 'convex/values';
 import { internalMutation, query } from './_generated/server';
-import { SHARED_REQUESTS_PER_DAY } from './limits';
+import { internal } from './_generated/api';
+
+const PRUNE_BATCH_SIZE = 200;
 
 export const record = internalMutation({
   returns: v.null(),
@@ -42,8 +44,9 @@ export const prune = internalMutation({
   returns: v.null(),
   handler: async ctx => {
     const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-    const oldest = await ctx.db.query('usage').order('asc').take(2 * SHARED_REQUESTS_PER_DAY);
-    for (const row of oldest) if (row._creationTime < cutoff) await ctx.db.delete(row._id);
+    const expired = await ctx.db.query('usage').withIndex('by_creation_time', q => q.lt('_creationTime', cutoff)).take(PRUNE_BATCH_SIZE);
+    for (const row of expired) await ctx.db.delete(row._id);
+    if (expired.length === PRUNE_BATCH_SIZE) await ctx.scheduler.runAfter(0, internal.usage.prune, {});
     return null;
   },
 });

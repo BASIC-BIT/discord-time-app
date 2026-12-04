@@ -631,7 +631,7 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
               if (hostedError instanceof Error && hostedError.name === 'AbortError') throw hostedError;
               const failure = hostedError instanceof TimeParserAPIError ? hostedError : new TimeParserAPIError('Smart fallback is unavailable. Try again shortly.', 503);
               const message = failure.code === 'sign_in_required' ? localMessage ?? failure.message : failure.message;
-              error = new TimeParserAPIError(message, failure.status, failure.code, failure.alternatives, failure.generationId, failure.endpointWarming, failure.llmFallbackAttempted, failure.ambiguousTimeZone);
+              error = new TimeParserAPIError(message, failure.status, failure.code, failure.alternatives, failure.generationId, failure.endpointWarming, failure.llmFallbackAttempted, failure.ambiguousTimeZone, failure.offerSignIn);
               setCanRetryFallback(failure.code !== 'parse_timeout' && (failure.code === 'rate_limited' || (failure.status ?? 0) >= 500));
             }
           }
@@ -683,7 +683,7 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
           setEpoch(null);
           setRange(null);
           setConfidence(1);
-          if (apiError instanceof TimeParserAPIError && apiError.code === 'sign_in_required') setSignInRequired(true);
+          if (apiError instanceof TimeParserAPIError && (apiError.code === 'sign_in_required' || apiError.offerSignIn)) setSignInRequired(true);
           if (isFromClipboard && !hasDiscordReference) {
             setError(canRetryClipboardWithCloud ? 'Smart parsing can try this clipboard text in the cloud.' : null);
           } else if (apiError instanceof TimeParserAPIError && apiError.code === 'needs_clarification') {
