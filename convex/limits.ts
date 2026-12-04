@@ -25,13 +25,7 @@ export const admit = internalMutation({
       if (!installId) throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use hosted parsing.' });
       const monthlyLimit = Number(process.env.GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT);
       if (!Number.isSafeInteger(monthlyLimit) || monthlyLimit <= 0 || monthlyLimit > 31 * GUEST_REQUESTS_PER_DAY) {
-        throw new ConvexError({ code: 'guest_unavailable', message: 'Guest smart parsing is temporarily unavailable.' });
-      }
-      const month = new Date().toISOString().slice(0, 7);
-      const budget = await ctx.db.query('guestBudget').withIndex('by_month', q => q.eq('month', month)).unique();
-      const daily = await rateLimiter.limit(ctx, 'guestDaily');
-      if ((budget?.requests ?? 0) >= monthlyLimit || !daily.ok) {
-        throw new ConvexError({ code: 'shared_limit', message: 'Guest smart parsing has reached its shared limit. Try again later or sign in.' });
+        throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use smart parsing while guest access is disabled.' });
       }
       const install = await rateLimiter.limit(ctx, 'guestInstallDaily', { key: installId });
       if (!install.ok) {
@@ -40,6 +34,12 @@ export const admit = internalMutation({
       const burst = await rateLimiter.limit(ctx, 'guestBurst', { key: installId });
       if (!burst.ok) {
         throw new ConvexError({ code: 'rate_limited', message: 'Smart parsing is busy. Wait a few seconds, then try again.' });
+      }
+      const month = new Date().toISOString().slice(0, 7);
+      const budget = await ctx.db.query('guestBudget').withIndex('by_month', q => q.eq('month', month)).unique();
+      const daily = await rateLimiter.limit(ctx, 'guestDaily');
+      if ((budget?.requests ?? 0) >= monthlyLimit || !daily.ok) {
+        throw new ConvexError({ code: 'shared_limit', message: 'Guest smart parsing has reached its shared limit. Try again later or sign in.' });
       }
       if (budget) await ctx.db.patch(budget._id, { requests: budget.requests + 1 });
       else await ctx.db.insert('guestBudget', { month, requests: 1 });

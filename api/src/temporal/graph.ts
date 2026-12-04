@@ -5986,6 +5986,7 @@ function createChatModel(apiKey: string, model: string, reasoningEffort: string,
       ...(openaiFetch ? { configuration: { fetch: openaiFetch }, maxRetries: 0 } : {}),
     });
   }
+  if (openaiFetch) throw new Error('A guarded OpenAI request requires a Responses API model.');
   return new ChatOpenAI({ apiKey, model, callbacks, temperature: 0 });
 }
 

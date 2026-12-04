@@ -37,7 +37,7 @@ test('rejects disabled and malformed guest requests ahead of Luna', async () => 
   await expect(t.action(api.temporal.parse, { ...guestArgs, installId: installId + '\n' })).rejects.toMatchObject({ data: { code: 'guest_invalid' } });
   await expect(t.action(api.temporal.parse, { ...guestArgs, text: 'x'.repeat(1025) })).rejects.toMatchObject({ data: { code: 'guest_input_limit' } });
   vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '');
-  await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'guest_unavailable' } });
+  await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'sign_in_required' } });
   expect(parseTemporalExpression).not.toHaveBeenCalled();
 });
 
@@ -83,6 +83,7 @@ test('bounds paid guest provider requests and output', async () => {
     for (let i = 0; i < 4; i++) await send(url, { body: '{"max_output_tokens":100000}' });
     await expect(send(url, { body: '{}' })).rejects.toThrow('limit exceeded');
     await expect(guestModelFetch()(url, { body: 'x'.repeat(32769) })).rejects.toThrow('limit exceeded');
+    await expect(guestModelFetch()('https://api.openai.com/v1/chat/completions', { body: '{}' })).rejects.toThrow('Responses API');
     expect(provider).toHaveBeenCalledTimes(4);
     expect(JSON.parse(provider.mock.calls[0]![1]!.body as string)).toMatchObject({ max_output_tokens: 2048 });
   } finally { provider.mockRestore(); }

@@ -115,6 +115,7 @@ it('keeps the local error visible when hosted fallback is unavailable', async ()
   });
   await act(async () => vi.advanceTimersByTimeAsync(1500));
   expect(fake.hosted).not.toHaveBeenCalled();
+  expect(container.querySelector('.status-line')?.textContent).toContain('cold endpoint');
 });
 
 it('discards superseded input before starting cloud work', async () => {
@@ -297,7 +298,7 @@ it('waits for the AI preference and then parses the latest typed text without cl
   expect(vi.mocked(invoke).mock.calls.filter(call=>call[0]==='get_settings')).toHaveLength(1);
 });
 
-it('keeps the browser sign-in panel mounted while another parse is in flight', async () => {
+it('keeps the local error and offers sign-in while guest access is disabled', async () => {
   fake.authStatus.mockResolvedValue({ phase: 'signed_out' });
   fake.parse.mockRejectedValue(new TimeParserAPIError('RunPod is warming', 400, 'parse_failed', undefined, undefined, true));
   fake.hosted.mockRejectedValue(new TimeParserAPIError('Sign in.',401,'sign_in_required'));
@@ -307,6 +308,7 @@ it('keeps the browser sign-in panel mounted while another parse is in flight', a
   await type('5pms'); await act(async()=>vi.advanceTimersByTimeAsync(1200));
   const account=container.querySelector('[aria-label="Account"]');
   expect(account).not.toBeNull();
+  expect(container.querySelector('.status-line')?.textContent).toContain('RunPod is warming');
   expect(fake.authStatus).not.toHaveBeenCalled();
   fake.parse.mockImplementation(()=>new Promise(()=>{}));
   await type('6pms'); await act(async()=>vi.advanceTimersByTimeAsync(400));

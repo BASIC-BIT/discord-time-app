@@ -3,6 +3,7 @@ import { api } from '../../convex/_generated/api';
 import { getHostedAuthToken, hostedConfigured } from './hosted-auth';
 import { ConvexError } from 'convex/values';
 import { TimeParserAPIError, type ParseResponse } from './api-client';
+import { isGuestInstallId } from '../../shared/guest-install-id';
 
 let guestInstallId: string | undefined;
 
@@ -10,7 +11,8 @@ function getGuestInstallId(): string {
   if (guestInstallId) return guestInstallId;
   try {
     const key = 'hammeroverlay-guest-install-id';
-    guestInstallId = localStorage.getItem(key) || crypto.randomUUID();
+    const stored = localStorage.getItem(key) ?? '';
+    guestInstallId = isGuestInstallId(stored) ? stored : crypto.randomUUID();
     localStorage.setItem(key, guestInstallId);
   } catch {
     guestInstallId ??= crypto.randomUUID();
@@ -27,7 +29,10 @@ export function canUseHostedFallback(error: unknown): error is TimeParserAPIErro
 export async function parseHostedTime(text: string, tz: string, now: string, requestId: string, signal: AbortSignal): Promise<ParseResponse | null> {
   if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
   if (!hostedConfigured) throw new TimeParserAPIError('Smart fallback is not configured in this build.', 503);
-  const token = await getHostedAuthToken().catch(() => null);
+  const token = await getHostedAuthToken().catch(() => {
+    if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+    throw new TimeParserAPIError('Could not refresh smart parsing sign-in. Please sign in again.', 401, 'sign_in_required');
+  });
   if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
   const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
   if (token) client.setAuth(token);
@@ -46,8 +51,7 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
       if (data.code === 'sign_in_required') throw new TimeParserAPIError(data.message ?? 'Please sign in again.', 401, 'sign_in_required');
       if (data.code === 'rate_limited') throw new TimeParserAPIError(data.message ?? 'Please try again shortly.', 429, 'rate_limited');
       if (data.code === 'shared_limit') throw new TimeParserAPIError(data.message ?? 'Smart parsing has reached its shared limit. Try again later.', 429, 'shared_limit');
-      if (data.code === 'guest_input_limit' || data.code === 'guest_invalid') throw new TimeParserAPIError(data.message ?? 'Guest smart parsing could not accept this input.', 400, data.code);
-      if (data.code === 'guest_unavailable') throw new TimeParserAPIError(data.message ?? 'Guest smart parsing is temporarily unavailable.', 503, data.code);
+      if (data.code === 'guest_input_limit' || data.code === 'guest_invalid' || data.code === 'guest_model_limit') throw new TimeParserAPIError(data.message ?? 'Guest smart parsing could not accept this input.', 400, data.code);
       if (data.code === 'parse_timeout') throw new TimeParserAPIError(data.message ?? 'Smart parsing took too long.', 504, 'parse_timeout');
     }
     throw error;

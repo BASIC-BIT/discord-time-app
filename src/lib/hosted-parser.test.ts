@@ -46,15 +46,23 @@ test('only recoverable parse failures qualify for the hosted retry', () => {
   }
 });
 
-test('signed-out users reuse a random install ID for guest fallback', async () => {
+test('signed-out users replace an invalid install ID and reuse the replacement', async () => {
+  const setItem = vi.fn();
+  vi.stubGlobal('localStorage', { getItem: () => 'invalid-install-id', setItem });
   fake.getToken.mockResolvedValue(null);
   await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).resolves.toMatchObject({ epoch: 1795125600 });
   const initial = fake.action.mock.calls[0][1].installId;
   expect(initial).toMatch(/^[0-9a-f-]{36}$/);
-  fake.getToken.mockRejectedValue(new Error('Could not refresh sign-in'));
+  expect(setItem).toHaveBeenCalledWith('hammeroverlay-guest-install-id', initial);
   await parseHostedTime('easter', 'UTC', now, 'retry', new AbortController().signal);
   expect(fake.action.mock.calls[1][1].installId).toBe(initial);
   expect(fake.setAuth).not.toHaveBeenCalled();
+});
+
+test('a refresh failure keeps the signed-in quota separate', async () => {
+  fake.getToken.mockRejectedValue(new Error('Could not refresh sign-in'));
+  await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).rejects.toMatchObject({ code: 'sign_in_required' });
+  expect(fake.action).not.toHaveBeenCalled();
 });
 
 test('unconfigured builds keep the original local failure and make no auth request', async () => {

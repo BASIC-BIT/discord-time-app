@@ -632,7 +632,7 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
               const failure = hostedError instanceof TimeParserAPIError ? hostedError : new TimeParserAPIError('Smart fallback is unavailable. Try again shortly.', 503);
               const message = failure.code === 'sign_in_required' ? localMessage ?? failure.message : failure.message;
               error = new TimeParserAPIError(message, failure.status, failure.code, failure.alternatives, failure.generationId, failure.endpointWarming, failure.llmFallbackAttempted, failure.ambiguousTimeZone);
-              setCanRetryFallback(failure.code !== 'parse_timeout' && failure.code !== 'guest_unavailable' && (failure.code === 'rate_limited' || (failure.status ?? 0) >= 500));
+              setCanRetryFallback(failure.code !== 'parse_timeout' && (failure.code === 'rate_limited' || (failure.status ?? 0) >= 500));
             }
           }
           if (!result) {
