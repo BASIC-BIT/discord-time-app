@@ -137,10 +137,11 @@ test('guest quotas offer the separate signed-in pool without asking authenticate
   for (const offerSignIn of [true, false]) {
     await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).rejects.toMatchObject({ code: 'shared_limit', offerSignIn });
   }
+  expect(fake.action).toHaveBeenCalledTimes(2);
 });
 
 test('authenticated requests send an install ID only after reaching the account daily cap', async () => {
-  fake.action.mockRejectedValueOnce(new ConvexError({ code: 'account_daily_limit', message: 'Try later.' }));
+  fake.action.mockRejectedValueOnce(new ConvexError({ code: 'shared_limit', reason: 'account_daily_limit', message: 'Try later.' }));
   const signal = new AbortController().signal;
   await expect(parseHostedTime('easter', 'UTC', now, 'overflow', signal)).resolves.toMatchObject({ epoch: 1795125600 });
   const args = { text: 'easter', tz: 'UTC', now, requestId: 'overflow' };

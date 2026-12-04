@@ -123,13 +123,20 @@ export const parse = action({
       admission = await admit(guest);
     } catch (error) {
       const code = admissionCode(error);
-      if (guest || !eligibleForGuestFallback || code !== 'account_daily_limit') throw error;
+      if (guest || code !== 'account_daily_limit') throw error;
+      // Released clients recognize shared_limit. Keep the reason for guest-capable clients.
+      const accountLimit = new ConvexError({
+        code: 'shared_limit',
+        reason: 'account_daily_limit',
+        message: 'This account has reached its daily smart parsing limit. Try again tomorrow.',
+      });
+      if (!eligibleForGuestFallback) throw accountLimit;
       try {
         admission = await admit(true);
         guest = true;
       } catch (guestError) {
         const guestCode = admissionCode(guestError);
-        if (guestCode === 'sign_in_required' || guestCode === 'rate_limited' || guestCode === 'shared_limit') throw error;
+        if (guestCode === 'sign_in_required' || guestCode === 'rate_limited' || guestCode === 'shared_limit') throw accountLimit;
         throw guestError;
       }
     }

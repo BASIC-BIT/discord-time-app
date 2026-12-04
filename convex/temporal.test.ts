@@ -293,8 +293,8 @@ test('one account cannot exhaust the reserved signed-in pool', async () => {
     const identity = await ctx.auth.getUserIdentity();
     expect((await limits.limit(ctx, 'fallbackAccountDaily', { key: identity!.tokenIdentifier, count: 25 })).ok).toBe(true);
   });
-  await expect(a.action(api.temporal.parse, args)).rejects.toMatchObject({ data: { code: 'account_daily_limit' } });
-  await expect(a.action(api.temporal.parse, { ...guestArgs, text: 'x'.repeat(1025) })).rejects.toMatchObject({ data: { code: 'account_daily_limit' } });
+  await expect(a.action(api.temporal.parse, args)).rejects.toMatchObject({ data: { code: 'shared_limit', reason: 'account_daily_limit', message: expect.stringContaining('Try again tomorrow') } });
+  await expect(a.action(api.temporal.parse, { ...guestArgs, text: 'x'.repeat(1025) })).rejects.toMatchObject({ data: { code: 'shared_limit', reason: 'account_daily_limit', message: expect.stringContaining('Try again tomorrow') } });
   expect(parseTemporalExpression).not.toHaveBeenCalled();
   vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
   await expect(b.action(api.temporal.parse, args)).resolves.toMatchObject({ epoch: 1806249600 });
@@ -316,7 +316,7 @@ test('guest-funded account requests obey the guest limits and count in account u
   vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
   await expect(user.action(api.temporal.parse, guestArgs)).resolves.toMatchObject({ epoch: 1806249600 });
   await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'shared_limit' } });
-  await expect(user.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'account_daily_limit' } });
+  await expect(user.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'shared_limit', reason: 'account_daily_limit', message: expect.stringContaining('Try again tomorrow') } });
   expect(await user.query(api.usage.mine, {})).toMatchObject({ requests: 2 });
   expect(parseTemporalExpression).toHaveBeenCalledOnce();
   expect(parseTemporalExpression).toHaveBeenCalledWith(expect.objectContaining({ openaiFetch: expect.any(Function) }));

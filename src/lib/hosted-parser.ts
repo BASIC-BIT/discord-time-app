@@ -73,7 +73,7 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
     } catch (error) {
       // The account cap is checked before any paid work. Only this rejection can use guest overflow.
       if (!token || signal.aborted || !(error instanceof ConvexError) ||
-        typeof error.data !== 'object' || error.data?.code !== 'account_daily_limit') throw error;
+        typeof error.data !== 'object' || error.data?.code !== 'shared_limit' || error.data.reason !== 'account_daily_limit') throw error;
       const overflowInstallId = getGuestInstallId();
       if (!overflowInstallId) throw error;
       return client.action(api.temporal.parse, { ...args, installId: overflowInstallId });
@@ -85,9 +85,9 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
     if (error instanceof ConvexError && error.data && typeof error.data === 'object') {
       const data = error.data as { code?: string; message?: string };
       if (data.code === 'sign_in_required') throw new TimeParserAPIError(data.message ?? 'Please sign in again.', 401, 'sign_in_required');
-      if (data.code === 'rate_limited' || data.code === 'shared_limit' || data.code === 'account_daily_limit') {
+      if (data.code === 'rate_limited' || data.code === 'shared_limit') {
         throw new TimeParserAPIError(data.message ?? 'Smart parsing is busy. Try again later.', 429,
-          data.code === 'account_daily_limit' ? 'shared_limit' : data.code,
+          data.code,
           undefined, undefined, false, false, false, !token);
       }
       if (data.code === 'guest_input_limit' || data.code === 'guest_invalid' || data.code === 'guest_model_limit') {
