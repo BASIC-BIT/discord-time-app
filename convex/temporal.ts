@@ -106,28 +106,30 @@ export const parse = action({
     const eligibleForGuestFallback = validInstall && args.text.length <= GUEST_INPUT_LIMIT;
     const admit = async (useGuestQuota: boolean) => {
       try {
-        await admitWithConflictRetries(() => ctx.runMutation(internal.limits.admit, useGuestQuota ? { guestInstallId: installId } : { eligibleForGuestFallback }));
+        return await admitWithConflictRetries(() => ctx.runMutation(internal.limits.admit, useGuestQuota ? { guestInstallId: installId } : {}));
       } catch (error) {
         if (error instanceof ConvexError) throw error;
         if (error && typeof error === 'object' && 'data' in error && error.data && typeof error.data === 'object'
           && 'code' in error.data && 'message' in error.data && typeof error.data.message === 'string'
-          && (error.data.code === 'sign_in_required' || error.data.code === 'rate_limited' || error.data.code === 'shared_limit' || error.data.code === 'admission_unavailable')) {
+          && (error.data.code === 'sign_in_required' || error.data.code === 'rate_limited' || error.data.code === 'shared_limit' || error.data.code === 'account_daily_limit' || error.data.code === 'admission_unavailable')) {
           throw new ConvexError({ code: error.data.code, message: error.data.message });
         }
         console.warn('Smart parsing admission failed', { name: error instanceof Error ? error.name : 'UnknownError' });
         throw new ConvexError({ code: 'admission_unavailable', message: 'Smart parsing is temporarily unavailable. Try again shortly.' });
       }
     };
+    let admission;
     try {
-      await admit(guest);
+      admission = await admit(guest);
     } catch (error) {
       const code = admissionCode(error);
-      if (guest || !eligibleForGuestFallback || (code !== 'rate_limited' && code !== 'shared_limit')) throw error;
+      if (guest || !eligibleForGuestFallback || code !== 'account_daily_limit') throw error;
       try {
-        await admit(true);
+        admission = await admit(true);
         guest = true;
       } catch (guestError) {
-        if (admissionCode(guestError) === 'sign_in_required') throw error;
+        const guestCode = admissionCode(guestError);
+        if (guestCode === 'sign_in_required' || guestCode === 'rate_limited' || guestCode === 'shared_limit') throw error;
         throw guestError;
       }
     }
@@ -195,7 +197,7 @@ export const parse = action({
         outputTokens: usageEvents ? outputTokens : result?.debug?.outputTokens ?? 0,
       };
       if (guest) {
-        console.info('Guest smart parse', { status, durationMs: Date.now() - started, ...tokens, limit: guard.limit, usageComplete: result !== undefined && usageComplete });
+        console.info('Guest smart parse', { status, durationMs: Date.now() - started, ...tokens, limit: guard.limit, monthlyRemaining: admission?.remainingGuestRequests, usageComplete: result !== undefined && usageComplete });
       }
       if (identity) {
         try {

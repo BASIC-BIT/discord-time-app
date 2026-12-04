@@ -2,7 +2,7 @@ import { ConvexError } from 'convex/values';
 
 const CONFLICT_RETRIES = 4;
 
-export async function admitWithConflictRetries(admit: () => Promise<null>): Promise<null> {
+export async function admitWithConflictRetries<T>(admit: () => Promise<T>): Promise<T> {
   for (let retry = 0; ; retry++) {
     try {
       return await admit();

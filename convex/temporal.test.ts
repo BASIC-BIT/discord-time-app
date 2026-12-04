@@ -283,7 +283,8 @@ test('one account cannot exhaust the reserved signed-in pool', async () => {
     const identity = await ctx.auth.getUserIdentity();
     expect((await limits.limit(ctx, 'fallbackAccountDaily', { key: identity!.tokenIdentifier, count: 25 })).ok).toBe(true);
   });
-  await expect(a.mutation(internal.limits.admit, { eligibleForGuestFallback: true })).rejects.toMatchObject({ data: { code: 'shared_limit', message: expect.stringContaining('This account') } });
+  await expect(a.action(api.temporal.parse, args)).rejects.toMatchObject({ data: { code: 'account_daily_limit' } });
+  await expect(a.action(api.temporal.parse, { ...guestArgs, text: 'x'.repeat(1025) })).rejects.toMatchObject({ data: { code: 'account_daily_limit' } });
   expect(parseTemporalExpression).not.toHaveBeenCalled();
   vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
   await expect(b.action(api.temporal.parse, args)).resolves.toMatchObject({ epoch: 1806249600 });
@@ -305,6 +306,7 @@ test('guest-funded account requests obey the guest limits and count in account u
   vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
   await expect(user.action(api.temporal.parse, guestArgs)).resolves.toMatchObject({ epoch: 1806249600 });
   await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'shared_limit' } });
+  await expect(user.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'account_daily_limit' } });
   expect(await user.query(api.usage.mine, {})).toMatchObject({ requests: 2 });
   expect(parseTemporalExpression).toHaveBeenCalledOnce();
   expect(parseTemporalExpression).toHaveBeenCalledWith(expect.objectContaining({ openaiFetch: expect.any(Function) }));
@@ -316,7 +318,13 @@ test('bounds deployment-wide model calls even across distinct admitted identitie
   for (let index = 0; index < 100; index += 1) {
     await t.withIdentity({ subject: `daily-${index}` }).action(api.temporal.parse, args);
   }
-  await expect(t.withIdentity({ subject: 'one-more-account' }).action(api.temporal.parse, args)).rejects.toMatchObject({ data: expect.objectContaining({ code: 'shared_limit' }) });
+  const capped = t.withIdentity({ subject: 'one-more-account' });
+  await capped.run(async ctx => {
+    const identity = await ctx.auth.getUserIdentity();
+    expect((await limits.limit(ctx, 'fallbackAccountDaily', { key: identity!.tokenIdentifier, count: 25 })).ok).toBe(true);
+  });
+  await expect(capped.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: expect.objectContaining({ code: 'shared_limit' }) });
+  await t.run(async ctx => { expect(await ctx.db.query('guestBudget').collect()).toEqual([]); });
   expect(parseTemporalExpression).toHaveBeenCalledTimes(100);
   const rejected = t.withIdentity({subject: 'one-more-account'});
   await rejected.run(async ctx => {

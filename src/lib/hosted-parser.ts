@@ -49,15 +49,19 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
     if (error instanceof ConvexError && error.data && typeof error.data === 'object') {
       const data = error.data as { code?: string; message?: string };
       if (data.code === 'sign_in_required') throw new TimeParserAPIError(data.message ?? 'Please sign in again.', 401, 'sign_in_required');
-      if (data.code === 'rate_limited' || data.code === 'shared_limit') {
-        throw new TimeParserAPIError(data.message ?? 'Smart parsing is busy. Try again later.', 429, data.code,
+      if (data.code === 'rate_limited' || data.code === 'shared_limit' || data.code === 'account_daily_limit') {
+        throw new TimeParserAPIError(data.message ?? 'Smart parsing is busy. Try again later.', 429,
+          data.code === 'account_daily_limit' ? 'shared_limit' : data.code,
           undefined, undefined, false, false, false, !token);
       }
       if (data.code === 'guest_input_limit' || data.code === 'guest_invalid' || data.code === 'guest_model_limit') {
         throw new TimeParserAPIError(data.message ?? 'Guest smart parsing could not accept this input.', 400, data.code,
-          undefined, undefined, false, false, false, !token && data.code === 'guest_model_limit');
+          undefined, undefined, false, false, false, !token && data.code !== 'guest_invalid');
       }
-      if (data.code === 'admission_unavailable') throw new TimeParserAPIError(data.message ?? 'Smart parsing is temporarily unavailable.', 503, data.code);
+      if (data.code === 'admission_unavailable') {
+        throw new TimeParserAPIError(data.message ?? 'Smart parsing is temporarily unavailable.', 503, data.code,
+          undefined, undefined, false, false, false, !token);
+      }
       if (data.code === 'parse_timeout') throw new TimeParserAPIError(data.message ?? 'Smart parsing took too long.', 504, 'parse_timeout');
     }
     throw error;

@@ -25,9 +25,9 @@ function rejectGuestQuota(tier: string, code: 'rate_limited' | 'shared_limit', m
 }
 
 export const admit = internalMutation({
-  args: { guestInstallId: v.optional(v.string()), eligibleForGuestFallback: v.optional(v.boolean()) },
-  returns: v.null(),
-  handler: async (ctx, { guestInstallId, eligibleForGuestFallback }) => {
+  args: { guestInstallId: v.optional(v.string()) },
+  returns: v.union(v.null(), v.object({ remainingGuestRequests: v.number() })),
+  handler: async (ctx, { guestInstallId }) => {
     // Throwing rolls back quota debits, including component mutations.
     const identity = await ctx.auth.getUserIdentity();
     const configuredLimit = Number(process.env.GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT);
@@ -79,18 +79,18 @@ export const admit = internalMutation({
       const guest = await ctx.db.query('guestInstalls').withIndex('by_install', q => q.eq('installId', guestInstallId)).unique();
       if (guest) await ctx.db.patch(guest._id, { lastSeenAt });
       else await ctx.db.insert('guestInstalls', { installId: guestInstallId, lastSeenAt });
-      return null;
+      return { remainingGuestRequests: monthlyLimit - (budget?.requests ?? 0) - 1 };
     }
     const limit = await rateLimiter.limit(ctx, 'fallback', { key: identity.tokenIdentifier });
     if (!limit.ok) throw new ConvexError({ code: 'rate_limited', message: 'Smart parsing is busy. Wait a few seconds, then try again.' });
-    if (guestEnabled && eligibleForGuestFallback) {
-      const accountDaily = await rateLimiter.limit(ctx, 'fallbackAccountDaily', { key: identity.tokenIdentifier });
-      if (!accountDaily.ok) throw new ConvexError({ code: 'shared_limit', message: 'This account has reached its daily smart parsing limit. Try again tomorrow.' });
-    }
     const daily = await rateLimiter.limit(ctx, 'fallbackDaily');
     if (!daily.ok) {
       console.warn('shared_daily_limit_reached');
       throw new ConvexError({ code: 'shared_limit', message: 'Smart parsing has reached its shared daily limit. Try again later.' });
+    }
+    if (guestEnabled) {
+      const accountDaily = await rateLimiter.limit(ctx, 'fallbackAccountDaily', { key: identity.tokenIdentifier });
+      if (!accountDaily.ok) throw new ConvexError({ code: 'account_daily_limit', message: 'This account has reached its daily smart parsing limit. Try again tomorrow.' });
     }
     return null;
   },
