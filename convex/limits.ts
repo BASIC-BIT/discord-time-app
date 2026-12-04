@@ -79,7 +79,7 @@ export const admit = internalMutation({
         rejectGuestQuota('monthly_pace', 'shared_limit', 'Smart parsing has reached its guest budget pace limit. Try again later.');
       }
       if (!globalBurst.ok) {
-        rejectGuestQuota('global_burst', 'rate_limited', 'Smart parsing is busy. Wait a few seconds, then try again.');
+        rejectGuestQuota('global_burst', 'shared_limit', sharedMessage);
       }
       if (budget) await ctx.db.patch(budget._id, { requests: budget.requests + 1 });
       else await ctx.db.insert('guestBudget', { month, requests: 1 });

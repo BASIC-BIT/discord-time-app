@@ -11,7 +11,7 @@ import { formatDiscordRange, formats, getFormatLabel, getRangeLabel, rangeFormat
 import { getUserTimezone } from '../lib/prompt';
 import { createAPIClient, TimeParserAPIError, TimeParserTimeoutError, TimeParserUnavailableError, type ParseAlternative, type ParseRangeResult, type ParseResponse } from '../lib/api-client';
 import { parseFallback } from '../lib/parse';
-import { canUseHostedFallback, parseHostedTime } from '../lib/hosted-parser';
+import { allowGuestCloudFallback, canUseHostedFallback, parseHostedTime } from '../lib/hosted-parser';
 import { hostedConfigured } from '../lib/hosted-auth';
 import { loadClipboardText } from '../lib/clipboard';
 import { HostedAccount } from './HostedAccount';
@@ -125,6 +125,7 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
   const [error, setError] = useState<string | null>(null);
   const [signInRequired, setSignInRequired] = useState(false);
   const [canRetryFallback, setCanRetryFallback] = useState(false);
+  const [guestConsentRequired, setGuestConsentRequired] = useState(false);
   const [ambiguousTimeZone, setAmbiguousTimeZone] = useState(false);
   const [clarificationQuestion, setClarificationQuestion] = useState<string | null>(null);
   const [clarificationAlternatives, setClarificationAlternatives] = useState<ParseAlternative[]>([]);
@@ -532,8 +533,9 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
   }, []);
 
   const parseInput = async (text: string, isFromClipboard: boolean, revision: number) => {
-    setCanRetryFallback(false);
     if (revisionRef.current !== revision) return;
+    setCanRetryFallback(false);
+    setGuestConsentRequired(false);
     // Create new abort controller for this request
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
@@ -633,6 +635,7 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
               const failure = hostedError instanceof TimeParserAPIError ? hostedError : new TimeParserAPIError('Smart fallback is unavailable. Try again shortly.', 503);
               const message = failure.code === 'sign_in_required' ? localMessage ?? failure.message : failure.message;
               error = new TimeParserAPIError(message, failure.status, failure.code, failure.alternatives, failure.generationId, failure.endpointWarming, failure.llmFallbackAttempted, failure.ambiguousTimeZone, failure.offerSignIn);
+              setGuestConsentRequired(failure.code === 'guest_consent_required');
               setCanRetryFallback(failure.code !== 'parse_timeout' && (failure.code === 'rate_limited' || (failure.status ?? 0) >= 500));
             }
           }
@@ -781,7 +784,7 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
   const timeZoneChoices = clarificationZones?.status === 'ambiguous' && new Set(clarificationZones.candidates.map(zone => zone.matchedText.toLowerCase())).size === 1 ? clarificationZones.candidates : [];
   const hasResolvedResult = epoch !== null || range !== null;
   const showLowConfidence = !loading && hasResolvedResult && confidence < 0.5;
-  const statusTone = error && !signInRequired && !(isClipboardText && canRetryFallback) ? 'error' : hasClarification ? 'choice' : showLowConfidence ? 'warning' : 'info';
+  const statusTone = error && !signInRequired && !guestConsentRequired && !(isClipboardText && canRetryFallback) ? 'error' : hasClarification ? 'choice' : showLowConfidence ? 'warning' : 'info';
   const hasInlineStatus = signInRequired || error || hasClarification || showLowConfidence;
   const isBusy = loading || verifying;
   const showVerifyingTab = isBusy && !hasClarification && !error;
@@ -1063,6 +1066,24 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
           <div className={`status-card ${statusTone}`}>
             {error && <div className="status-line">{error}</div>}
             {signInRequired && <HostedAccount compact dismissWhenIdle={hasResolvedResult && !isBusy && !error} onDismiss={() => setSignInRequired(false)} onSignedIn={() => { setSignInRequired(false); setError(null); setParseRequest(value => value + 1); }} />}
+            {error && guestConsentRequired && (
+              <div className="account-actions">
+                <button type="button" className="secondary-button account-button account-button-primary" disabled={loading} onClick={() => {
+                  setGuestConsentRequired(false);
+                  if (allowGuestCloudFallback()) {
+                    setError(null);
+                    setParseRequest(value => value + 1);
+                  } else {
+                    setError('Could not save your cloud fallback preference.');
+                    setSignInRequired(true);
+                  }
+                }}>Allow cloud fallback</button>
+                <button type="button" className="secondary-button account-button" onClick={() => {
+                  setGuestConsentRequired(false);
+                  setError('Local parsing could not verify this expression.');
+                }}>Not now</button>
+              </div>
+            )}
             {error && canRetryFallback && <button type="button" className="secondary-button account-button" disabled={loading} onClick={() => { setIsClipboardText(false); setParseRequest(value => value + 1); }}>{isClipboardText ? 'Parse clipboard with smart parsing' : 'Try smart parsing again'}</button>}
             {hasClarification && (
               <div className="clarification">

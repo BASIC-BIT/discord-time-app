@@ -5,6 +5,17 @@ import { ConvexError } from 'convex/values';
 import { TimeParserAPIError, type ParseResponse } from './api-client';
 import { isGuestInstallId } from '../../shared/guest-install-id';
 
+const GUEST_CONSENT_KEY = 'hammeroverlay-guest-cloud-consent-v1';
+
+export function allowGuestCloudFallback(): boolean {
+  try {
+    localStorage.setItem(GUEST_CONSENT_KEY, 'true');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function getGuestInstallId(): string | undefined {
   try {
     const key = 'hammeroverlay-guest-install-id';
@@ -32,10 +43,6 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
     throw new TimeParserAPIError('Could not refresh smart parsing sign-in. Please sign in again.', 401, 'sign_in_required');
   });
   if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
-  const installId = token ? undefined : getGuestInstallId();
-  if (!token && !installId) {
-    throw new TimeParserAPIError('Guest smart parsing could not save its install ID. You can sign in to continue.', 401, 'sign_in_required');
-  }
   const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
   if (token) client.setAuth(token);
   // shortcut: Convex actions cannot be cancelled by the client; discard stale results and bound server work.
@@ -47,11 +54,19 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
   });
   const args = { text, tz, now, requestId };
   const parse = async () => {
+    let installId: string | undefined;
     if (!token) {
       // Check the rollout switch before sending any expression or install ID.
       const enabled = await client.query(api.limits.guestFallbackEnabled, {});
       if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
       if (!enabled) throw new TimeParserAPIError('Sign in to use smart parsing while guest access is disabled.', 401, 'sign_in_required');
+      installId = getGuestInstallId();
+      if (!installId) {
+        throw new TimeParserAPIError('Guest smart parsing could not save its install ID. You can sign in to continue.', 401, 'sign_in_required');
+      }
+      if (localStorage.getItem(GUEST_CONSENT_KEY) !== 'true') {
+        throw new TimeParserAPIError('Allow smart fallback to send your expression, time zone, and reference time to Convex and OpenAI when local parsing cannot finish?', 403, 'guest_consent_required');
+      }
     }
     try {
       return await client.action(api.temporal.parse, installId ? { ...args, installId } : args);

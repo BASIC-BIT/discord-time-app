@@ -112,11 +112,12 @@ test('new install IDs share a deployment-wide guest burst limit', async () => {
   await t.run(async ctx => { expect((await limits.limit(ctx, 'guestGlobalBurst', { count: 100 })).ok).toBe(true); });
   const another = { ...guestArgs, installId: '210f752b-1dd0-495a-808d-cb999c280d2c' };
   for (const request of [guestArgs, another]) {
-    await expect(t.action(api.temporal.parse, request)).rejects.toMatchObject({ data: { code: 'rate_limited' } });
+    await expect(t.action(api.temporal.parse, request)).rejects.toMatchObject({ data: { code: 'shared_limit', message: expect.stringContaining('Try again later') } });
   }
   expect(parseTemporalExpression).not.toHaveBeenCalled();
   vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
   await expect(t.withIdentity({ subject: 'separate-account' }).action(api.temporal.parse, guestArgs)).resolves.toMatchObject({ epoch: 1806249600 });
+  await t.run(async ctx => { expect(await ctx.db.query('guestBudget').collect()).toEqual([]); });
 });
 
 test('paces a small monthly allowance across distinct installs', async () => {

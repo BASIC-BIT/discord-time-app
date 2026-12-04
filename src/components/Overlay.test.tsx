@@ -6,13 +6,13 @@ import { Overlay } from './Overlay';
 import { TimeParserAPIError } from '../lib/api-client';
 import { invoke } from '@tauri-apps/api/core';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
-const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), authStatus: vi.fn(), endpointStatus: vi.fn(), eligible: true }));
+const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), authStatus: vi.fn(), allowGuest: vi.fn(), endpointStatus: vi.fn(), eligible: true }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => ({ auto_load_clipboard: false })) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'test', setFocus: vi.fn() }), LogicalSize: class {}, PhysicalPosition: class {}, currentMonitor: vi.fn() }));
 vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ readText: vi.fn(), writeText: vi.fn() }));
 vi.mock('@tauri-apps/plugin-notification', () => ({ sendNotification: vi.fn() }));
 vi.mock('../lib/stats', () => ({ initStats: vi.fn(), getFormatStats: vi.fn(async () => []), getMostUsedFormatIndex: () => 0, incrementFormatUsage: vi.fn() }));
-vi.mock('../lib/hosted-parser', () => ({ canUseHostedFallback: (error: unknown) => fake.eligible && !(error && typeof error === 'object' && 'code' in error && error.code === 'needs_clarification'), parseHostedTime: fake.hosted }));
+vi.mock('../lib/hosted-parser', () => ({ allowGuestCloudFallback: fake.allowGuest, canUseHostedFallback: (error: unknown) => fake.eligible && !(error && typeof error === 'object' && 'code' in error && error.code === 'needs_clarification'), parseHostedTime: fake.hosted }));
 vi.mock('../lib/hosted-auth', () => ({ getHostedAuthStatus: fake.authStatus, hostedConfigured: true }));
 vi.mock('./HostedAccount', () => ({ HostedAccount: () => <section aria-label="Account">Browser approval</section> }));
 vi.mock('../lib/api-client', async importOriginal => ({
@@ -38,6 +38,30 @@ it('discloses the cloud fallback before typing', async () => {
   expect(input.getAttribute('aria-describedby')).toBe('smart-parsing-privacy');
   expect(container.querySelector('#smart-parsing-privacy')?.textContent).toContain('Convex and OpenAI');
   expect(fake.hosted).not.toHaveBeenCalled();
+});
+
+it('offers a guest consent button that resumes the same expression after approval', async () => {
+  fake.authStatus.mockResolvedValue({ phase: 'signed_out' });
+  fake.allowGuest.mockReturnValue(true);
+  fake.hosted.mockRejectedValueOnce(new TimeParserAPIError('Allow Convex and OpenAI to process the expression?', 403, 'guest_consent_required'));
+  fake.hosted.mockResolvedValue({ epoch: 1806249600, method: 'agent+plan', confidence: 1, suggestedFormatIndex: 1, debug: { serverValidated: true } });
+  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
+  const input = container.querySelector('textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'easter');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(1100));
+  expect(fake.allowGuest).not.toHaveBeenCalled();
+  const button = Array.from(container.querySelectorAll('button')).find(item => item.textContent === 'Allow cloud fallback');
+  expect(button).toBeDefined();
+  expect(Array.from(container.querySelectorAll('button')).some(item => item.textContent === 'Not now')).toBe(true);
+  expect(container.querySelector('.status-card')?.textContent).toContain('Convex and OpenAI');
+  await act(async () => { button!.click(); });
+  await act(async () => vi.advanceTimersByTimeAsync(1100));
+  expect(fake.allowGuest).toHaveBeenCalledOnce();
+  expect(fake.hosted.mock.calls.map(call => call[0])).toEqual(['easter', 'easter']);
+  expect(container.querySelector('.format-code')?.textContent).toContain('<t:1806249600:');
 });
 
 it('shows fallback progress through a slow request and removes warmup messaging after success', async () => {
