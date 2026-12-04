@@ -79,6 +79,27 @@ test('relay auth and throttle rejections remain actionable', async () => {
   }
 });
 
+test('account throttling can use the guest pool without a second authenticated request', async () => {
+  fake.action.mockRejectedValueOnce(new ConvexError({ code: 'shared_limit', message: 'Account limit' }));
+  await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).resolves.toMatchObject({ epoch: 1795125600 });
+  expect(fake.action).toHaveBeenCalledTimes(2);
+  expect(fake.action.mock.calls[0][1]).not.toHaveProperty('installId');
+  expect(fake.action.mock.calls[1][1]).toMatchObject({ installId: expect.any(String), requestId: 'id' });
+  expect(fake.setAuth).toHaveBeenCalledOnce();
+});
+
+test('account throttling stays actionable when guest access is disabled', async () => {
+  fake.action.mockRejectedValueOnce(new ConvexError({ code: 'rate_limited', message: 'Account limit' }))
+    .mockRejectedValueOnce(new ConvexError({ code: 'sign_in_required', message: 'Guests disabled' }));
+  await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).rejects.toMatchObject({ code: 'rate_limited', message: 'Account limit' });
+});
+
+test('account provider failures never start a guest parse', async () => {
+  fake.action.mockRejectedValueOnce(new ConvexError({ code: 'parse_timeout', message: 'Timed out' }));
+  await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).rejects.toMatchObject({ code: 'parse_timeout' });
+  expect(fake.action).toHaveBeenCalledOnce();
+});
+
 test('validated results skip redundant overlay verification', async () => {
   const result = await parseHostedTime('test', 'UTC', now, 'id', new AbortController().signal);
   expect(fake.action).toHaveBeenCalledWith(expect.anything(), { text: 'test', tz: 'UTC', now, requestId: 'id' });

@@ -86,7 +86,7 @@ export const parse = action({
       throw new ConvexError({ code: 'guest_invalid', message: 'Guest smart parsing could not identify this install.' });
     }
     if (guest && args.text.length > GUEST_INPUT_LIMIT) {
-      throw new ConvexError({ code: 'guest_input_limit', message: 'Guest smart parsing supports up to 1,024 characters. Shorten the input or sign in.' });
+      throw new ConvexError({ code: 'guest_input_limit', message: 'Guest smart parsing supports up to 1,024 characters. Shorten the input.' });
     }
     if (!args.text.trim() || args.text.length > DISCORD_TIMESTAMP_MAX_INPUT_CHARS || !args.requestId || args.requestId.length > 128) {
       throw new ConvexError('Invalid temporal request.');

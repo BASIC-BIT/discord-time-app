@@ -225,6 +225,21 @@ test('throttles duplicate bursts before model work and isolates accounts', async
   await b.action(api.temporal.parse, args);
   expect(parseTemporalExpression).toHaveBeenCalledTimes(4);
 });
+test('one account cannot exhaust the reserved signed-in pool', async () => {
+  const t = convexTest(schema, modules);
+  rateLimiter.register(t);
+  const a = t.withIdentity({ subject: 'reserved-a' });
+  const b = t.withIdentity({ subject: 'reserved-b' });
+  await a.run(async ctx => {
+    const identity = await ctx.auth.getUserIdentity();
+    expect((await limits.limit(ctx, 'fallbackAccountDaily', { key: identity!.tokenIdentifier, count: 25 })).ok).toBe(true);
+  });
+  await expect(a.action(api.temporal.parse, args)).rejects.toMatchObject({ data: { code: 'shared_limit', message: expect.stringContaining('This account') } });
+  expect(parseTemporalExpression).not.toHaveBeenCalled();
+  vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
+  await expect(b.action(api.temporal.parse, args)).resolves.toMatchObject({ epoch: 1806249600 });
+});
+
 test('bounds deployment-wide model calls even across distinct admitted identities', async () => {
   const t = convexTest(schema, modules); rateLimiter.register(t);
   vi.mocked(parseTemporalExpression).mockResolvedValue({ status: 'failed', confidence: 0, method: 'agent+plan', assumptions: [], ambiguity: [], validation: { passed: false, warnings: [], checks: [] } });

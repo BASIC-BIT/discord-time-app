@@ -20,6 +20,10 @@ function getGuestInstallId(): string {
   return guestInstallId;
 }
 
+function relayErrorData(error: unknown): { code?: string; message?: string } | undefined {
+  if (error instanceof ConvexError && error.data && typeof error.data === 'object') return error.data as { code?: string; message?: string };
+}
+
 export function canUseHostedFallback(error: unknown): error is TimeParserAPIError {
   return hostedConfigured && error instanceof TimeParserAPIError && error.status === 400 &&
     !error.llmFallbackAttempted && error.code !== 'needs_clarification' &&
@@ -34,8 +38,28 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
     throw new TimeParserAPIError('Could not refresh smart parsing sign-in. Please sign in again.', 401, 'sign_in_required');
   });
   if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
-  const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
-  if (token) client.setAuth(token);
+  const relayUrl = import.meta.env.VITE_CONVEX_URL;
+  const args = { text, tz, now, requestId };
+  const parseAsGuest = () => new ConvexHttpClient(relayUrl).action(api.temporal.parse, { ...args, installId: getGuestInstallId() });
+  const parse = async () => {
+    if (!token) return parseAsGuest();
+    const client = new ConvexHttpClient(relayUrl);
+    client.setAuth(token);
+    try {
+      return await client.action(api.temporal.parse, args);
+    } catch (error) {
+      const code = relayErrorData(error)?.code;
+      // Both codes come from admission, so the account attempt did no model work.
+      if (signal.aborted || (code !== 'shared_limit' && code !== 'rate_limited')) throw error;
+      try {
+        return await parseAsGuest();
+      } catch (guestError) {
+        const guestCode = relayErrorData(guestError)?.code;
+        if (guestCode === 'sign_in_required' || guestCode === 'guest_input_limit') throw error;
+        throw guestError;
+      }
+    }
+  };
   // shortcut: Convex actions cannot be cancelled by the client; discard stale results and bound server work.
   let onAbort: () => void = () => {};
   const aborted = new Promise<never>((_, reject) => {
@@ -44,10 +68,10 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
     if (signal.aborted) onAbort();
   });
   let result;
-  try { result = await Promise.race([client.action(api.temporal.parse, { text, tz, now, requestId, ...(!token ? { installId: getGuestInstallId() } : {}) }), aborted]); }
+  try { result = await Promise.race([parse(), aborted]); }
   catch (error) {
-    if (error instanceof ConvexError && error.data && typeof error.data === 'object') {
-      const data = error.data as { code?: string; message?: string };
+    const data = relayErrorData(error);
+    if (data) {
       if (data.code === 'sign_in_required') throw new TimeParserAPIError(data.message ?? 'Please sign in again.', 401, 'sign_in_required');
       if (data.code === 'rate_limited') throw new TimeParserAPIError(data.message ?? 'Please try again shortly.', 429, 'rate_limited');
       if (data.code === 'shared_limit') throw new TimeParserAPIError(data.message ?? 'Smart parsing has reached its shared limit. Try again later.', 429, 'shared_limit');
