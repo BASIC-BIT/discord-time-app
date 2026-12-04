@@ -19,23 +19,23 @@ export const rateLimiter = new RateLimiter(components.rateLimiter, {
 });
 
 export const admit = internalMutation({
-  args: { installId: v.optional(v.string()) },
+  args: { guestInstallId: v.optional(v.string()) },
   returns: v.null(),
-  handler: async (ctx, { installId }) => {
+  handler: async (ctx, { guestInstallId }) => {
     // Throwing rolls back quota debits, including component mutations.
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      if (!installId) throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use hosted parsing.' });
+    if (guestInstallId || !identity) {
+      if (!guestInstallId) throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use hosted parsing.' });
       const configuredLimit = Number(process.env.GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT);
       if (!Number.isSafeInteger(configuredLimit) || configuredLimit <= 0) {
         throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use smart parsing while guest access is disabled.' });
       }
       const monthlyLimit = Math.min(configuredLimit, 31 * GUEST_REQUESTS_PER_DAY);
-      const install = await rateLimiter.limit(ctx, 'guestInstallDaily', { key: installId });
+      const install = await rateLimiter.limit(ctx, 'guestInstallDaily', { key: guestInstallId });
       if (!install.ok) {
         throw new ConvexError({ code: 'shared_limit', message: 'This install has reached its daily smart parsing limit. Try again tomorrow.' });
       }
-      const burst = await rateLimiter.limit(ctx, 'guestBurst', { key: installId });
+      const burst = await rateLimiter.limit(ctx, 'guestBurst', { key: guestInstallId });
       if (!burst.ok) {
         throw new ConvexError({ code: 'rate_limited', message: 'Smart parsing is busy. Wait a few seconds, then try again.' });
       }
@@ -54,16 +54,19 @@ export const admit = internalMutation({
           capacity: Math.min(100, Math.max(10, Math.ceil(monthlyLimit / 31))),
         },
       });
-      if (!globalBurst.ok || !monthlyPace.ok) {
+      if (!monthlyPace.ok) {
+        throw new ConvexError({ code: 'shared_limit', message: 'Guest smart parsing has reached its budget pace limit. Try again later.' });
+      }
+      if (!globalBurst.ok) {
         throw new ConvexError({ code: 'rate_limited', message: 'Guest smart parsing is busy. Wait a few seconds, then try again.' });
       }
       if (budget) await ctx.db.patch(budget._id, { requests: budget.requests + 1 });
       else await ctx.db.insert('guestBudget', { month, requests: 1 });
       if ((budget?.requests ?? 0) + 1 === monthlyLimit) console.info('guest_monthly_allowance_exhausted', { month });
       const lastSeenAt = Date.now();
-      const guest = await ctx.db.query('guestInstalls').withIndex('by_install', q => q.eq('installId', installId)).unique();
+      const guest = await ctx.db.query('guestInstalls').withIndex('by_install', q => q.eq('installId', guestInstallId)).unique();
       if (guest) await ctx.db.patch(guest._id, { lastSeenAt });
-      else await ctx.db.insert('guestInstalls', { installId, lastSeenAt });
+      else await ctx.db.insert('guestInstalls', { installId: guestInstallId, lastSeenAt });
       return null;
     }
     const limit = await rateLimiter.limit(ctx, 'fallback', { key: identity.tokenIdentifier });

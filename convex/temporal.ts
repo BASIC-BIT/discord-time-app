@@ -72,17 +72,22 @@ function publicAlternative(value: TemporalClarificationAlternative) {
     ...(value.range===undefined?{}:{range:publicRange(value.range)}),confidence:value.confidence,method:value.method,canonical:publicCanonical(value.canonical),assumptions:[]};
 }
 
+function admissionCode(error: unknown): unknown {
+  if (error instanceof ConvexError && error.data && typeof error.data === 'object' && 'code' in error.data) return error.data.code;
+}
+
 export const parse = action({
   args: { text: v.string(), tz: v.string(), now: v.string(), requestId: v.string(), installId: v.optional(v.string()) },
   returns: publicResponse,
   handler: async (ctx, args): Promise<Infer<typeof publicResponse>> => {
     const identity = await ctx.auth.getUserIdentity();
-    const guest = !identity;
+    let guest = !identity;
     const installId = args.installId ?? '';
     if (guest && !installId) {
       throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use hosted parsing.' });
     }
-    if (guest && !isGuestInstallId(installId)) {
+    const validInstall = isGuestInstallId(installId);
+    if (guest && !validInstall) {
       throw new ConvexError({ code: 'guest_invalid', message: 'Guest smart parsing could not identify this install.' });
     }
     if (guest && args.text.length > GUEST_INPUT_LIMIT) {
@@ -97,17 +102,32 @@ export const parse = action({
     catch { throw new ConvexError('Invalid timezone.'); }
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) throw new ConvexError('Hosted parsing is not configured yet.');
-    try {
-      await ctx.runMutation(internal.limits.admit, guest ? { installId } : {});
-    } catch (error) {
-      if (error instanceof ConvexError) throw error;
-      if (error && typeof error === 'object' && 'data' in error && error.data && typeof error.data === 'object'
-        && 'code' in error.data && 'message' in error.data && typeof error.data.message === 'string'
-        && (error.data.code === 'sign_in_required' || error.data.code === 'rate_limited' || error.data.code === 'shared_limit')) {
-        throw new ConvexError({ code: error.data.code, message: error.data.message });
+    const admit = async (useGuestQuota: boolean) => {
+      try {
+        await ctx.runMutation(internal.limits.admit, useGuestQuota ? { guestInstallId: installId } : {});
+      } catch (error) {
+        if (error instanceof ConvexError) throw error;
+        if (error && typeof error === 'object' && 'data' in error && error.data && typeof error.data === 'object'
+          && 'code' in error.data && 'message' in error.data && typeof error.data.message === 'string'
+          && (error.data.code === 'sign_in_required' || error.data.code === 'rate_limited' || error.data.code === 'shared_limit')) {
+          throw new ConvexError({ code: error.data.code, message: error.data.message });
+        }
+        console.warn('Smart parsing admission failed', { name: error instanceof Error ? error.name : 'UnknownError' });
+        throw new ConvexError({ code: 'admission_unavailable', message: 'Smart parsing is temporarily unavailable. Try again shortly.' });
       }
-      console.warn('Smart parsing admission failed', { name: error instanceof Error ? error.name : 'UnknownError' });
-      throw new ConvexError({ code: 'admission_unavailable', message: 'Smart parsing is temporarily unavailable. Try again shortly.' });
+    };
+    try {
+      await admit(guest);
+    } catch (error) {
+      const code = admissionCode(error);
+      if (guest || !validInstall || args.text.length > GUEST_INPUT_LIMIT || (code !== 'rate_limited' && code !== 'shared_limit')) throw error;
+      try {
+        await admit(true);
+        guest = true;
+      } catch (guestError) {
+        if (admissionCode(guestError) === 'sign_in_required') throw error;
+        throw guestError;
+      }
     }
     const started = Date.now();
     const deadline = AbortSignal.timeout(30_000);
@@ -169,7 +189,8 @@ export const parse = action({
       };
       if (guest) {
         console.info('Guest smart parse', { status, durationMs: Date.now() - started, ...tokens, usageComplete: result !== undefined && usageComplete });
-      } else {
+      }
+      if (identity) {
         try {
           await ctx.runMutation(internal.usage.record, {
             requestId: args.requestId, model: MODEL, status,

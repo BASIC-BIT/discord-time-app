@@ -100,7 +100,7 @@ test('paces a small monthly allowance across distinct installs', async () => {
     });
     expect(spent.ok).toBe(true);
   });
-  await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'rate_limited' } });
+  await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'shared_limit', message: expect.stringContaining('Try again later') } });
   expect(parseTemporalExpression).not.toHaveBeenCalled();
   await t.run(async ctx => { expect(await ctx.db.query('guestBudget').collect()).toEqual([]); });
 });
@@ -238,6 +238,25 @@ test('one account cannot exhaust the reserved signed-in pool', async () => {
   expect(parseTemporalExpression).not.toHaveBeenCalled();
   vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
   await expect(b.action(api.temporal.parse, args)).resolves.toMatchObject({ epoch: 1806249600 });
+});
+
+test('guest-funded account requests obey the guest limits and count in account usage', async () => {
+  const t = convexTest(schema, modules);
+  rateLimiter.register(t);
+  const user = t.withIdentity({ subject: 'guest-funded-a' });
+  await user.run(async ctx => {
+    const identity = await ctx.auth.getUserIdentity();
+    expect((await limits.limit(ctx, 'fallbackAccountDaily', { key: identity!.tokenIdentifier, count: 25 })).ok).toBe(true);
+  });
+  vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '0');
+  await expect(user.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'shared_limit', message: expect.stringContaining('This account') } });
+  vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '1');
+  vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
+  await expect(user.action(api.temporal.parse, guestArgs)).resolves.toMatchObject({ epoch: 1806249600 });
+  await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'shared_limit' } });
+  expect(await user.query(api.usage.mine, {})).toMatchObject({ requests: 1 });
+  expect(parseTemporalExpression).toHaveBeenCalledOnce();
+  expect(parseTemporalExpression).toHaveBeenCalledWith(expect.objectContaining({ openaiFetch: expect.any(Function) }));
 });
 
 test('bounds deployment-wide model calls even across distinct admitted identities', async () => {
