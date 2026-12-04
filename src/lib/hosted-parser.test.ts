@@ -1,15 +1,19 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { TimeParserAPIClient, TimeParserAPIError } from './api-client';
-import { canUseHostedFallback, parseHostedTime } from './hosted-parser';
+import { allowGuestCloudFallback, canUseHostedFallback, parseHostedTime } from './hosted-parser';
 import { ConvexError } from 'convex/values';
 
-const fake = vi.hoisted(() => ({ action: vi.fn(), getToken: vi.fn(), setAuth: vi.fn(), invoke: vi.fn(), configured: true }));
+const fake = vi.hoisted(() => ({ action: vi.fn(), query: vi.fn(), getToken: vi.fn(), setAuth: vi.fn(), invoke: vi.fn(), configured: true }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: fake.invoke }));
 vi.mock('./hosted-auth', () => ({ getHostedAuthToken: fake.getToken, get hostedConfigured() { return fake.configured; } }));
-vi.mock('convex/browser', () => ({ ConvexHttpClient: class { action = fake.action; setAuth = fake.setAuth; } }));
+vi.mock('convex/browser', () => ({ ConvexHttpClient: class { action = fake.action; query = fake.query; setAuth = fake.setAuth; } }));
 const now = '2026-11-18T21:18:11.689Z';
 beforeEach(() => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
+  expect(allowGuestCloudFallback()).toBe(true);
   vi.clearAllMocks(); fake.configured = true; fake.getToken.mockResolvedValue('test-session-token');
+  fake.query.mockResolvedValue(true);
   fake.action.mockResolvedValue({ status: 'resolved', epoch: 1795125600, method: 'agent+plan', confidence: 0.9, validation: { passed: true } });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -46,9 +50,70 @@ test('only recoverable parse failures qualify for the hosted retry', () => {
   }
 });
 
-test('signed-out users receive an explicit sign-in error and make no cloud request', async () => {
+test('signed-out users replace an invalid install ID and reuse the replacement', async () => {
+  let stored = 'invalid-install-id';
+  const setItem = vi.fn((_, value: string) => { stored = value; });
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'hammeroverlay-guest-install-id' ? stored : 'true', setItem });
   fake.getToken.mockResolvedValue(null);
-  await expect(parseHostedTime('test', 'UTC', now, 'id', new AbortController().signal)).rejects.toMatchObject({ status: 401, code: 'sign_in_required' });
+  await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).resolves.toMatchObject({ epoch: 1795125600 });
+  const initial = fake.action.mock.calls[0][1].installId;
+  expect(initial).toMatch(/^[0-9a-f-]{36}$/);
+  expect(setItem).toHaveBeenCalledWith('hammeroverlay-guest-install-id', initial);
+  await parseHostedTime('easter', 'UTC', now, 'retry', new AbortController().signal);
+  expect(fake.action.mock.calls[1][1].installId).toBe(initial);
+  expect(fake.setAuth).not.toHaveBeenCalled();
+});
+
+test('guests require a durable install ID and signed-in parsing survives storage failure', async () => {
+  vi.stubGlobal('localStorage', {
+    getItem: () => null,
+    setItem: () => { throw new Error('Storage unavailable'); },
+  });
+  const signal = new AbortController().signal;
+  fake.getToken.mockResolvedValueOnce(null);
+  await expect(parseHostedTime('easter', 'UTC', now, 'guest', signal)).rejects.toMatchObject({ code: 'sign_in_required' });
+  expect(fake.action).not.toHaveBeenCalled();
+  await expect(parseHostedTime('easter', 'UTC', now, 'signed-in', signal)).resolves.toMatchObject({ epoch: 1795125600 });
+  expect(fake.action).toHaveBeenCalledWith(expect.anything(), { text: 'easter', tz: 'UTC', now, requestId: 'signed-in' });
+});
+
+test('disabled guest fallback never sends expression data to the deployment', async () => {
+  fake.getToken.mockResolvedValueOnce(null);
+  fake.query.mockResolvedValueOnce(false);
+  await expect(parseHostedTime('easter', 'UTC', now, 'guest', new AbortController().signal)).rejects.toMatchObject({ code: 'sign_in_required' });
+  expect(fake.query).toHaveBeenCalledWith(expect.anything(), {});
+  expect(fake.action).not.toHaveBeenCalled();
+});
+
+test('an existing guest install ID does not authorize cloud fallback', async () => {
+  const storage = new Map<string, string>([['hammeroverlay-guest-install-id', '0475ca35-260e-49be-93ef-8de18415edc6']]);
+  vi.stubGlobal('localStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
+  fake.getToken.mockResolvedValue(null);
+  const signal = new AbortController().signal;
+  await expect(parseHostedTime('easter', 'UTC', now, 'guest', signal)).rejects.toMatchObject({ code: 'guest_consent_required' });
+  expect(fake.action).not.toHaveBeenCalled();
+  expect(allowGuestCloudFallback()).toBe(true);
+  await expect(parseHostedTime('easter', 'UTC', now, 'guest', signal)).resolves.toMatchObject({ epoch: 1795125600 });
+  await expect(parseHostedTime('easter', 'UTC', now, 'later', signal)).resolves.toMatchObject({ epoch: 1795125600 });
+  expect(fake.action).toHaveBeenCalledTimes(2);
+});
+
+test('cancelled guest availability checks never send an expression', async () => {
+  let completeCheck!: (enabled: boolean) => void;
+  fake.getToken.mockResolvedValueOnce(null);
+  fake.query.mockReturnValueOnce(new Promise<boolean>(resolve => { completeCheck = resolve; }));
+  const controller = new AbortController();
+  const result = parseHostedTime('easter', 'UTC', now, 'guest', controller.signal);
+  await vi.waitFor(() => expect(fake.query).toHaveBeenCalled());
+  controller.abort();
+  completeCheck(true);
+  await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+  expect(fake.action).not.toHaveBeenCalled();
+});
+
+test('a refresh failure keeps the signed-in quota separate', async () => {
+  fake.getToken.mockRejectedValue(new Error('Could not refresh sign-in'));
+  await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).rejects.toMatchObject({ code: 'sign_in_required' });
   expect(fake.action).not.toHaveBeenCalled();
 });
 
@@ -64,6 +129,25 @@ test('relay auth and throttle rejections remain actionable', async () => {
     fake.action.mockRejectedValue(new ConvexError({ code, message: 'Actionable message' }));
     await expect(parseHostedTime('test', 'UTC', now, 'id', new AbortController().signal)).rejects.toMatchObject({ code, status, message: 'Actionable message' });
   }
+});
+
+test('guest quotas offer the separate signed-in pool without asking authenticated callers to sign in', async () => {
+  fake.action.mockRejectedValue(new ConvexError({ code: 'shared_limit', message: 'Try later.' }));
+  fake.getToken.mockResolvedValueOnce(null);
+  for (const offerSignIn of [true, false]) {
+    await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).rejects.toMatchObject({ code: 'shared_limit', offerSignIn });
+  }
+  expect(fake.action).toHaveBeenCalledTimes(2);
+});
+
+test('authenticated requests send an install ID only after reaching the account daily cap', async () => {
+  fake.action.mockRejectedValueOnce(new ConvexError({ code: 'shared_limit', reason: 'account_daily_limit', message: 'Try later.' }));
+  const signal = new AbortController().signal;
+  await expect(parseHostedTime('easter', 'UTC', now, 'overflow', signal)).resolves.toMatchObject({ epoch: 1795125600 });
+  const args = { text: 'easter', tz: 'UTC', now, requestId: 'overflow' };
+  expect(fake.query).not.toHaveBeenCalled();
+  expect(fake.action).toHaveBeenNthCalledWith(1, expect.anything(), args);
+  expect(fake.action).toHaveBeenNthCalledWith(2, expect.anything(), { ...args, installId: expect.any(String) });
 });
 
 test('validated results skip redundant overlay verification', async () => {

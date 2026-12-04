@@ -6,14 +6,14 @@ import { Overlay } from './Overlay';
 import { TimeParserAPIError } from '../lib/api-client';
 import { invoke } from '@tauri-apps/api/core';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
-const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), authStatus: vi.fn(), endpointStatus: vi.fn(), eligible: true }));
+const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), authStatus: vi.fn(), allowGuest: vi.fn(), endpointStatus: vi.fn(), eligible: true }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => ({ auto_load_clipboard: false })) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'test', setFocus: vi.fn() }), LogicalSize: class {}, PhysicalPosition: class {}, currentMonitor: vi.fn() }));
 vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ readText: vi.fn(), writeText: vi.fn() }));
 vi.mock('@tauri-apps/plugin-notification', () => ({ sendNotification: vi.fn() }));
 vi.mock('../lib/stats', () => ({ initStats: vi.fn(), getFormatStats: vi.fn(async () => []), getMostUsedFormatIndex: () => 0, incrementFormatUsage: vi.fn() }));
-vi.mock('../lib/hosted-parser', () => ({ canUseHostedFallback: (error: unknown) => fake.eligible && !(error && typeof error === 'object' && 'code' in error && error.code === 'needs_clarification'), parseHostedTime: fake.hosted }));
-vi.mock('../lib/hosted-auth', () => ({ getHostedAuthStatus: fake.authStatus }));
+vi.mock('../lib/hosted-parser', () => ({ allowGuestCloudFallback: fake.allowGuest, canUseHostedFallback: (error: unknown) => fake.eligible && !(error && typeof error === 'object' && 'code' in error && error.code === 'needs_clarification'), parseHostedTime: fake.hosted }));
+vi.mock('../lib/hosted-auth', () => ({ getHostedAuthStatus: fake.authStatus, hostedConfigured: true }));
 vi.mock('./HostedAccount', () => ({ HostedAccount: () => <section aria-label="Account">Browser approval</section> }));
 vi.mock('../lib/api-client', async importOriginal => ({
   ...await importOriginal<typeof import('../lib/api-client')>(),
@@ -32,6 +32,38 @@ beforeEach(() => {
   fake.parse.mockRejectedValue(new Error('cold endpoint'));
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); });
+it('discloses the cloud fallback before typing', async () => {
+  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
+  const input = container.querySelector('textarea')!;
+  expect(input.getAttribute('aria-describedby')).toBe('smart-parsing-privacy');
+  expect(container.querySelector('#smart-parsing-privacy')?.textContent).toContain('Convex and OpenAI');
+  expect(fake.hosted).not.toHaveBeenCalled();
+});
+
+it('offers a guest consent button that resumes the same expression after approval', async () => {
+  fake.authStatus.mockResolvedValue({ phase: 'signed_out' });
+  fake.allowGuest.mockReturnValue(true);
+  fake.hosted.mockRejectedValueOnce(new TimeParserAPIError('Allow Convex and OpenAI to process the expression?', 403, 'guest_consent_required'));
+  fake.hosted.mockResolvedValue({ epoch: 1806249600, method: 'agent+plan', confidence: 1, suggestedFormatIndex: 1, debug: { serverValidated: true } });
+  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
+  const input = container.querySelector('textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'easter');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => vi.advanceTimersByTimeAsync(1100));
+  expect(fake.allowGuest).not.toHaveBeenCalled();
+  const button = Array.from(container.querySelectorAll('button')).find(item => item.textContent === 'Allow cloud fallback');
+  expect(button).toBeDefined();
+  expect(Array.from(container.querySelectorAll('button')).some(item => item.textContent === 'Not now')).toBe(true);
+  expect(container.querySelector('.status-card')?.textContent).toContain('Convex and OpenAI');
+  await act(async () => { button!.click(); });
+  await act(async () => vi.advanceTimersByTimeAsync(1100));
+  expect(fake.allowGuest).toHaveBeenCalledOnce();
+  expect(fake.hosted.mock.calls.map(call => call[0])).toEqual(['easter', 'easter']);
+  expect(container.querySelector('.format-code')?.textContent).toContain('<t:1806249600:');
+});
+
 it('shows fallback progress through a slow request and removes warmup messaging after success', async () => {
   let complete!: (value: unknown) => void;
   fake.hosted.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
@@ -78,19 +110,31 @@ it('displays the validated Luna result after a ready RunPod plan rejects bare Ea
   expect(fake.endpointStatus).toHaveBeenCalledOnce();
 });
 
-it('shows a rejected ready plan immediately when signed out', async () => {
+it('retrieves the same Easter result after warmup and after clearing and retyping with RunPod ready', async () => {
   fake.authStatus.mockResolvedValue({ phase: 'signed_out' });
-  fake.parse.mockRejectedValue(new TimeParserAPIError('Rejected RunPod plan', 400, 'endpoint_plan_rejected'));
+  fake.parse.mockRejectedValueOnce(new TimeParserAPIError('RunPod is warming', 400, 'parse_failed', undefined, undefined, true));
+  fake.hosted.mockResolvedValue({
+    epoch: 1806249600, method: 'agent+plan', confidence: 1,
+    suggestedFormatIndex: 1, debug: { serverValidated: true },
+  });
   await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
   const input = container.querySelector('textarea')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'easter');
+  const type = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await act(async () => vi.advanceTimersByTimeAsync(350));
-  expect(container.querySelector('.status-line')?.textContent).toContain('Rejected RunPod plan');
+  await type('easter');
+  await act(async () => vi.advanceTimersByTimeAsync(1200));
+  expect(container.querySelector('.format-code')?.textContent).toContain('<t:1806249600:');
+  await type('');
+  fake.endpointStatus.mockResolvedValue({ warmupEnabled: true, state: 'ready' });
+  fake.parse.mockRejectedValue(new TimeParserAPIError('Rejected RunPod plan', 400, 'endpoint_plan_rejected'));
+  await type('easter');
+  await act(async () => vi.advanceTimersByTimeAsync(1200));
+  expect(container.querySelector('.format-code')?.textContent).toContain('<t:1806249600:');
   expect(container.querySelector('[aria-label=Account]')).toBeNull();
-  expect(fake.hosted).not.toHaveBeenCalled();
+  expect(fake.authStatus).not.toHaveBeenCalled();
+  expect(fake.hosted.mock.calls.map(call => call[0])).toEqual(['easter', 'easter']);
 });
 
 it('keeps the local error visible when hosted fallback is unavailable', async () => {
@@ -121,7 +165,7 @@ it('discards superseded input before starting cloud work', async () => {
   expect(fake.hosted).toHaveBeenCalledOnce(); expect(fake.hosted.mock.calls[0][0]).toBe('6pms');
 });
 
-it('preserves the local diagnosis and offers a usable retry after throttling', async () => {
+it('shows the relay diagnosis and offers a usable retry after throttling', async () => {
   fake.hosted.mockRejectedValueOnce(new TimeParserAPIError('Wait a few seconds.', 429, 'rate_limited'))
     .mockResolvedValue({ epoch: 1795125600, method: 'agent+plan', confidence: 1, suggestedFormatIndex: 0, debug: { serverValidated: true } });
   await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
@@ -131,7 +175,6 @@ it('preserves the local diagnosis and offers a usable retry after throttling', a
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await act(async () => vi.advanceTimersByTimeAsync(1100));
-  expect(container.querySelector('.status-line')?.textContent).toContain('cold endpoint');
   expect(container.querySelector('.status-line')?.textContent).toContain('Wait a few seconds');
   const retry = [...container.querySelectorAll('button')].find(button => button.textContent === 'Try smart parsing again')!;
   expect(retry).toBeDefined(); await act(async () => retry.click());
@@ -287,7 +330,7 @@ it('waits for the AI preference and then parses the latest typed text without cl
   expect(vi.mocked(invoke).mock.calls.filter(call=>call[0]==='get_settings')).toHaveLength(1);
 });
 
-it('keeps the browser sign-in panel mounted while another parse is in flight', async () => {
+it('keeps the local error and offers sign-in while guest access is disabled', async () => {
   fake.authStatus.mockResolvedValue({ phase: 'signed_out' });
   fake.parse.mockRejectedValue(new TimeParserAPIError('RunPod is warming', 400, 'parse_failed', undefined, undefined, true));
   fake.hosted.mockRejectedValue(new TimeParserAPIError('Sign in.',401,'sign_in_required'));
@@ -297,10 +340,23 @@ it('keeps the browser sign-in panel mounted while another parse is in flight', a
   await type('5pms'); await act(async()=>vi.advanceTimersByTimeAsync(1200));
   const account=container.querySelector('[aria-label="Account"]');
   expect(account).not.toBeNull();
+  expect(container.querySelector('.status-line')?.textContent).toContain('RunPod is warming');
   expect(fake.authStatus).not.toHaveBeenCalled();
   fake.parse.mockImplementation(()=>new Promise(()=>{}));
   await type('6pms'); await act(async()=>vi.advanceTimersByTimeAsync(400));
   expect(container.querySelector('[aria-label="Account"]')).toBe(account);
+});
+
+it('offers optional sign-in when a signed-out guest hits the shared quota', async () => {
+  fake.hosted.mockRejectedValue(new TimeParserAPIError('Guest smart parsing is busy. Try again later.', 429, 'shared_limit',
+    undefined, undefined, false, false, false, true));
+  await act(async()=>root.render(<Overlay openToken={0} onClose={()=>{}} />));
+  const input=container.querySelector('textarea')!;
+  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'5pms');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  await act(async()=>vi.advanceTimersByTimeAsync(1200));
+  expect(container.querySelector('.status-line')?.textContent).toContain('Try again later');
+  expect(container.querySelector('[aria-label="Account"]')).not.toBeNull();
+  expect([...container.querySelectorAll('button')].some(button=>button.textContent==='Try smart parsing again')).toBe(false);
 });
 
 it.each([

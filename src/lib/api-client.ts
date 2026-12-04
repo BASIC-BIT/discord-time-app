@@ -121,6 +121,7 @@ export class TimeParserAPIError extends Error {
     public readonly endpointWarming = false,
     public readonly llmFallbackAttempted = false,
     public readonly ambiguousTimeZone = false,
+    public readonly offerSignIn = false,
   ) {
     super(message);
     this.name = 'TimeParserAPIError';

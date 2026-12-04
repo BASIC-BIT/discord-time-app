@@ -1,18 +1,28 @@
 # Temporal fallback relay
 
-HammerOverlay uses Clerk for sign-in and Convex for the authenticated temporal action and usage records. The action calls OpenAI directly with `gpt-6-luna` and low reasoning. No separate gateway, budget ledger, quota service, or user-sync webhook is needed for this version.
+HammerOverlay uses Clerk for sign-in and Convex for the guest and signed-in temporal action and usage records. The action calls OpenAI directly with `gpt-6-luna` and explicitly sends low reasoning for both guest and signed-in requests. The relay and its quotas run in Convex.
 
 This follows the user's decision to keep the relay simple. The earlier Lambda stack and Convex AI Gateway proposals are superseded. Development is deployed; the installed app and release are unchanged.
 
 ## What users get
 
-The hotkey immediately prewarms RunPod. While it warms, deterministic parsing runs first. A failure can use the hosted fallback if the user is signed in. Successful deterministic results and clarifications make no fallback call. Model answers pass schema and deterministic execution checks. OpenAI instant answers also receive a separate final semantic validation; ranges currently rely on range execution and reference guards.
+The hotkey immediately prewarms RunPod. While it warms, deterministic parsing runs first. The overlay tries Luna if parsing fails during warmup or a ready RunPod returns a rejected plan. Successful deterministic results and clarifications make no fallback call. Model answers pass schema and deterministic execution checks. OpenAI instant answers also receive a separate final semantic validation; ranges currently rely on range execution and reference guards.
 
-Cloud fallback waits for at least one second of idle input, discards superseded text before making a request, and is unavailable when the build has no relay URL. Convex's maintained rate-limiter component allows ten calls per minute per identity, with capacity for three immediate calls so an early prefix cannot consume the only token. Throttle and outage states retain the local diagnosis and offer an explicit retry. There is no additional per-user daily cap. A shared token bucket refills at 100 requests per day, with capacity for 100 immediate requests across all identities. Exhaustion recovers gradually instead of locking everyone out until a daily boundary. It counts an attempt before model work, including attempts that later fail or time out. This bounds rapid repeats and account multiplication without a budget ledger. Client cancellation still cannot cancel work already running in Convex.
+Cloud fallback waits for at least one second of idle input, discards superseded text before making a request, and is unavailable when the build has no relay URL. Convex's maintained rate-limiter component allows ten calls per minute per identity, with capacity for three immediate calls so an early prefix cannot consume the only token. Throttle and outage states show the relay diagnosis and offer an explicit retry where useful. The signed-in pool retains its shared refill and an immediate capacity of 100 requests. While guest access is enabled, Convex caps each account at 25 signed-in requests per UTC day. An account that reaches its individual cap can use the guest allowance if it sends a valid install ID and its input fits the guest limit. The client sends its install ID only for guest requests or after the relay returns an individual account cap rejection before model work. Guest overflow still appears in the account's usage. The shared signed-in limit and the short burst limit stay within their own pool. Deployments with guest access disabled use the original signed-in limits. Enabling guests applies the 25-request cap to all signed-in clients. Version 0.1.11 and later supply the install ID required for guest overflow. Earlier versions show the account quota message and wait until the quota resets. Exhaustion recovers gradually instead of locking everyone out until a daily boundary. It counts an attempt before model work, including attempts that later fail or time out. This bounds rapid repeats and account multiplication without a budget ledger. Client cancellation still cannot cancel work already running in Convex.
 
 Settings and the inline fallback prompt offer Sign in with browser. Clerk's public OAuth device grant opens the default browser, where Google and other configured sign-in methods work. The overlay shows the confirmation code and supports cancellation and retry. Approval automatically resumes the original parse. Local parsing works without an account.
 
 The Windows native process stores the refresh credential in Windows Credential Manager and keeps identity tokens in memory. Restarting silently refreshes the session. Credentials are isolated by app instance and OAuth client. Sign out removes the local credential and requests provider revocation when discovery advertises it. It does not sign the user out of their browser.
+
+Guest requests have a 1,024-character input limit, a burst of 10 that refills at 10 per minute, 100 requests per install per UTC day, and 10,000 guest requests per UTC day. Each install saves a random UUID. A caller can replace its UUID, so Convex also caps the shared guest burst at 100 requests and refills it at 10,000 per day. A second shared throttle refills at the configured monthly allowance over 31 days. The exact UTC daily and monthly counters cap total demand. Convex retries confirmed, rolled-back admission conflicts with short staggered delays and returns a temporary throttle if contention persists. Convex clears per-install counters after two days of inactivity. Signed-in accounts use separate quotas.
+
+Set the server-only Convex variable `GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT` to enable guests. An unset value or zero disables guest access. The desktop makes a best-effort availability check without sending an expression or install ID. Convex checks the switch again during admission before any provider call. The monthly value cannot exceed 310,000, the most the daily limit could allow in one month. Convex admits at most that many guest requests per UTC month, including failed or cancelled attempts. Set this value from the budget remaining after RunPod and signed-in traffic, using a conservative maximum Luna cost per admitted request, including four calls with full input and output allowances. The provider guard allows up to four paid requests per parse, each with a 64 KiB request-body limit and 2,048 maximum output tokens. Guest metrics contain outcome, token counts, and the remaining monthly allowance without an account, install ID, or input text.
+
+### Guest production rollout
+
+The first time a signed-out expression needs cloud fallback, the overlay asks for permission to send it to Convex and OpenAI. This applies to new and upgraded installs. The overlay saves permission locally, and later guest fallbacks run automatically while cloud fallback is enabled in Settings. A guest install must be able to persist its random quota ID. If it cannot, the overlay offers browser sign-in and leaves local parsing available.
+
+Before publishing or enabling guest access in production, update the public privacy policy to describe signed-out fallback, the expression, time zone and reference time sent to Convex and OpenAI, and the random per-install quota ID. Verify the policy and disclosure from the release build and smoke-test bare Easter signed out in the exact Windows MSI. Document the production allowance and verify that deployment before publishing. Merging the implementation does not enable the production allowance.
 
 ### Browser sign-in journey
 
@@ -33,16 +43,15 @@ flowchart TD
     H[Hotkey] --> W[Prewarm RunPod immediately]
     H --> D[Deterministic parsing while warming]
     D -->|Success or clarification| R[Display result]
-    D -->|Failure and signed in| C[Convex authenticated temporal action]
+    D -->|Warmup failure or rejected plan| C[Convex checks guest or account limits]
     C --> O[OpenAI Luna with low reasoning]
     O --> V[Execute and validate Plan-IR]
     V --> R
-    D -->|Failure and signed out| N[Keep local failure; sign-in is available in Settings]
 ```
 
 ## Implementation
 
-- One Convex action accepts text, timezone, reference instant, and request ID. Server code fixes the model, prompts, schema, and reasoning. It rejects anonymous requests, invalid timezones, invalid reference times, and oversized input.
+- One Convex action accepts text, timezone, reference instant, and request ID. Server code fixes the model, prompts, schema, and reasoning. It checks guest install IDs, input sizes, timezones, and reference times before admitting a request.
 - The desktop supplies a short-lived Clerk OIDC identity token with the desktop OAuth client as its audience. Convex verifies its signature, issuer, and audience. The OpenAI key stays in Convex environment variables.
 - Reuse the existing parser from `api/src/temporal`. Fastify and SQLite stay local. The relay is a Node action because this parser uses Node packages and APIs.
 - An internal mutation records user identity, token counts, latency, input length, and outcome. It does not save temporal input text. Users can query only their own aggregate usage. Completed model calls are counted even if a later call fails; incomplete usage is explicitly marked.
@@ -90,9 +99,9 @@ Development Convex `effervescent-oyster-428` serves the qualified model-first pa
 
 Release builds require dedicated public repository variables `RELEASE_CONVEX_URL`, `RELEASE_CLERK_ISSUER`, and `RELEASE_CLERK_OAUTH_CLIENT_ID`. These must select production services. Debug CI keeps its `VITE_*` configuration. The release gate rejects missing values and Clerk development issuers, so development settings cannot be inherited accidentally. Production setup and an actual release remain separate from this development relay.
 
-Detailed hosted usage rows are retained for 30 days, matching the sidecar default. A bounded daily Convex job deletes up to twice the shared daily refill rate in oldest expired rows (currently 200), covering a full burst plus a day of refill; lifetime per-user totals remain. Usage is per admitted attempt, not per caller-supplied request ID: a paid retry is another attempt and must not disappear from accounting. Rejected admission consumes no quota or usage row. Failed-result ambiguity diagnostics are generic, and clarification questions are returned only for actual clarification responses.
+Detailed hosted usage rows are retained for 30 days, matching the sidecar default. A daily Convex job deletes expired rows in batches of 200 and schedules another batch whenever a batch is full. Lifetime per-user totals remain. Usage is per admitted attempt, not per caller-supplied request ID: a paid retry is another attempt and must not disappear from accounting. Rejected admission consumes no quota or usage row. Failed-result ambiguity diagnostics are generic, and clarification questions are returned only for actual clarification responses.
 
-The saved Use AI parsing preference gates hosted fallback. Unknown or unreadable settings keep it disabled until settings load successfully. Native device polling accepts intervals from 1 to 60 seconds, caps each wait at the authorization deadline, and uses saturating backoff.
+The saved Use cloud AI fallback preference gates the Convex relay. The overlay explains before typing that the fallback can send the expression, time zone, and reference time to Convex and OpenAI. Unknown or unreadable settings keep it disabled until settings load successfully. Native device polling accepts intervals from 1 to 60 seconds, caps each wait at the authorization deadline, and uses saturating backoff.
 
 A relay deadline is returned as `parse_timeout` and recorded as a timeout attempt. The overlay explains the timeout without a paid retry button; rewording or the manual date/time picker remains available. Late parser returns cannot escape the deadline.
 

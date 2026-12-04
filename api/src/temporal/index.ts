@@ -9,6 +9,7 @@ export async function parseTemporalExpression(params: {
   openaiApiKey?: string;
   openaiModel?: string;
   openaiReasoningEffort?: string;
+  openaiFetch?: typeof fetch;
   langfuse?: TemporalGraphOptions['langfuse'];
   referenceInstant?: string;
   features?: TemporalFeatureFlags;
@@ -24,6 +25,7 @@ export async function parseTemporalExpression(params: {
   const options: TemporalGraphOptions = params.openaiApiKey === undefined
     ? { implementations }
     : { openaiApiKey: params.openaiApiKey, implementations };
+  if (params.openaiFetch !== undefined) options.openaiFetch = params.openaiFetch;
   if (params.onModelUsage !== undefined) options.onModelUsage = params.onModelUsage;
   if (params.features !== undefined) {
     options.features = params.features;
