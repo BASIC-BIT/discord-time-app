@@ -76,16 +76,27 @@ test('enforces the install, global guest and monthly quotas before Luna', async 
 });
 
 test('bounds paid guest provider requests and output', async () => {
-  const provider = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'));
+  const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}'));
   try {
     const send = guestModelFetch();
     const url = 'https://api.openai.com/v1/responses';
-    for (let i = 0; i < 4; i++) await send(url, { body: '{"max_output_tokens":100000}' });
+    for (let i = 0; i < 4; i++) {
+      await send(url, { body: '{}', headers: { 'Content-Length': '2', 'Content-Type': 'application/json' } });
+    }
     await expect(send(url, { body: '{}' })).rejects.toThrow('limit exceeded');
     await expect(guestModelFetch()(url, { body: 'x'.repeat(32769) })).rejects.toThrow('limit exceeded');
     await expect(guestModelFetch()('https://api.openai.com/v1/chat/completions', { body: '{}' })).rejects.toThrow('Responses API');
     expect(provider).toHaveBeenCalledTimes(4);
     expect(JSON.parse(provider.mock.calls[0]![1]!.body as string)).toMatchObject({ max_output_tokens: 2048 });
+    expect(new Headers(provider.mock.calls[0]![1]!.headers).get('content-length')).toBeNull();
+    expect(new Headers(provider.mock.calls[0]![1]!.headers).get('content-type')).toBe('application/json');
+    const onLimit = vi.fn();
+    await expect(guestModelFetch(onLimit)(url, { body: 'invalid' })).rejects.toThrow('limit exceeded');
+    expect(onLimit).toHaveBeenCalledOnce();
+    provider.mockImplementationOnce(async () => Response.json({ incomplete_details: { reason: 'max_output_tokens' } }));
+    const response = await guestModelFetch(onLimit)(url, { body: '{}' });
+    expect(await response.json()).toEqual({ incomplete_details: { reason: 'max_output_tokens' } });
+    expect(onLimit).toHaveBeenCalledTimes(2);
   } finally { provider.mockRestore(); }
 });
 

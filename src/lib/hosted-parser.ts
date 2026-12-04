@@ -52,6 +52,7 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
       if (data.code === 'rate_limited') throw new TimeParserAPIError(data.message ?? 'Please try again shortly.', 429, 'rate_limited');
       if (data.code === 'shared_limit') throw new TimeParserAPIError(data.message ?? 'Smart parsing has reached its shared limit. Try again later.', 429, 'shared_limit');
       if (data.code === 'guest_input_limit' || data.code === 'guest_invalid' || data.code === 'guest_model_limit') throw new TimeParserAPIError(data.message ?? 'Guest smart parsing could not accept this input.', 400, data.code);
+      if (data.code === 'admission_unavailable') throw new TimeParserAPIError(data.message ?? 'Smart parsing is temporarily unavailable.', 503, data.code);
       if (data.code === 'parse_timeout') throw new TimeParserAPIError(data.message ?? 'Smart parsing took too long.', 504, 'parse_timeout');
     }
     throw error;

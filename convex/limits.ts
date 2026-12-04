@@ -23,10 +23,11 @@ export const admit = internalMutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) {
       if (!installId) throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use hosted parsing.' });
-      const monthlyLimit = Number(process.env.GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT);
-      if (!Number.isSafeInteger(monthlyLimit) || monthlyLimit <= 0 || monthlyLimit > 31 * GUEST_REQUESTS_PER_DAY) {
+      const configuredLimit = Number(process.env.GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT);
+      if (!Number.isSafeInteger(configuredLimit) || configuredLimit <= 0) {
         throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use smart parsing while guest access is disabled.' });
       }
+      const monthlyLimit = Math.min(configuredLimit, 31 * GUEST_REQUESTS_PER_DAY);
       const install = await rateLimiter.limit(ctx, 'guestInstallDaily', { key: installId });
       if (!install.ok) {
         throw new ConvexError({ code: 'shared_limit', message: 'This install has reached its daily smart parsing limit. Try again tomorrow or sign in.' });

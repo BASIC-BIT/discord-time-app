@@ -19,14 +19,28 @@ export function guestModelFetch(onLimit?: () => void): typeof fetch {
   let calls = 0;
   return async (input, init) => {
     if (!String(input).endsWith('/responses')) throw new Error('Guest model requests require the Responses API.');
-    const body = typeof init?.body === 'string' && init.body.length <= GUEST_MAX_PROVIDER_REQUEST_BYTES
-      ? JSON.stringify({ ...JSON.parse(init.body), max_output_tokens: GUEST_MAX_OUTPUT_TOKENS })
-      : '';
-    if (++calls > GUEST_MAX_MODEL_REQUESTS || !body || new TextEncoder().encode(body).length > GUEST_MAX_PROVIDER_REQUEST_BYTES) {
+    const limitExceeded = () => {
       onLimit?.();
-      throw new Error('Guest model request limit exceeded.');
+      return new Error('Guest model request limit exceeded.');
+    };
+    if (++calls > GUEST_MAX_MODEL_REQUESTS || typeof init?.body !== 'string' || init.body.length > GUEST_MAX_PROVIDER_REQUEST_BYTES) {
+      throw limitExceeded();
     }
-    return fetch(input, { ...init, body });
+    let body: string;
+    try {
+      body = JSON.stringify({ ...JSON.parse(init.body), max_output_tokens: GUEST_MAX_OUTPUT_TOKENS });
+    } catch {
+      throw limitExceeded();
+    }
+    if (new TextEncoder().encode(body).length > GUEST_MAX_PROVIDER_REQUEST_BYTES) throw limitExceeded();
+    const headers = new Headers(init.headers);
+    headers.delete('content-length');
+    const response = await fetch(input, { ...init, headers, body });
+    if (response.ok) {
+      const parsed = await response.clone().json().catch(() => null);
+      if (parsed?.incomplete_details?.reason === 'max_output_tokens') onLimit?.();
+    }
+    return response;
   };
 }
 const precision = v.union(v.literal('date'), v.literal('time'), v.literal('datetime'), v.literal('relative'));
@@ -87,7 +101,7 @@ export const parse = action({
     } catch (error) {
       if (error instanceof ConvexError) throw error;
       console.warn('Smart parsing admission failed', { name: error instanceof Error ? error.name : 'UnknownError' });
-      throw new ConvexError({ code: 'rate_limited', message: 'Smart parsing is busy. Wait a few seconds, then try again.' });
+      throw new ConvexError({ code: 'admission_unavailable', message: 'Smart parsing is temporarily unavailable. Try again shortly.' });
     }
     const started = Date.now();
     const deadline = AbortSignal.timeout(30_000);

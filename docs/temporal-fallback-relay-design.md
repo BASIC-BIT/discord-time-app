@@ -16,7 +16,7 @@ The Windows native process stores the refresh credential in Windows Credential M
 
 Guest requests have a 1,024-character input limit, a burst of 10 that refills at 10 per minute, 100 requests per install per UTC day, and 10,000 guest requests per UTC day. Each install saves a random UUID. A caller can replace its UUID, so the global and monthly limits bound total guest usage. Signed-in accounts use separate quotas.
 
-Set the server-only Convex variable `GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT` to enable guests. An unset value or zero disables guest access. Convex admits at most that many guest requests per UTC month, including failed or cancelled attempts. Set this value from the budget remaining after RunPod and signed-in traffic, using a conservative Luna cost per request. The provider guard allows up to four paid requests per parse, each with a 32 KiB request-body limit and 2,048 maximum output tokens. Guest metrics contain outcome and token counts without an account, install ID, or input text.
+Set the server-only Convex variable `GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT` to enable guests. An unset value or zero disables guest access. The monthly value cannot exceed 310,000, the most the daily limit could allow in one month. Convex admits at most that many guest requests per UTC month, including failed or cancelled attempts. Set this value from the budget remaining after RunPod and signed-in traffic, using a conservative Luna cost per request. The provider guard allows up to four paid requests per parse, each with a 32 KiB request-body limit and 2,048 maximum output tokens. Guest metrics contain outcome and token counts without an account, install ID, or input text.
 
 ### Browser sign-in journey
 

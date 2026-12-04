@@ -600,7 +600,7 @@ function referenceRoutingMessage(classification: DiscordTimestampClassification)
 export async function executeTemporalPlanPlannerOutput(
   planResult: TemporalPlanPlannerOutput,
   request: TemporalParseRequest,
-  options: Pick<TemporalGraphOptions, 'features' | 'implementations' | 'openaiApiKey' | 'openaiModel' | 'openaiReasoningEffort' | 'langfuse' | 'onModelUsage'> & {
+  options: Pick<TemporalGraphOptions, 'features' | 'implementations' | 'openaiApiKey' | 'openaiModel' | 'openaiReasoningEffort' | 'openaiFetch' | 'langfuse' | 'onModelUsage'> & {
     method?: TemporalMethod;
     modelName?: string;
     planningDurationMs?: number;
