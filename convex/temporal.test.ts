@@ -7,12 +7,40 @@ import { parseTemporalExpression } from '../api/src/temporal/index';
 import rateLimiter from '@convex-dev/rate-limiter/test';
 import { DAY } from '@convex-dev/rate-limiter';
 import { guestModelFetch } from './temporal';
+import { admitWithConflictRetries } from './admission';
+import { ConvexError } from 'convex/values';
 import type { TemporalParseResponse } from '../api/src/temporal/types';
 
 vi.mock('../api/src/temporal/index', () => ({ parseTemporalExpression: vi.fn() }));
 const modules = import.meta.glob('./**/*.ts');
 const args = { text: 'tmrw at seventeen hundred', tz: 'America/Indianapolis', now: '2026-11-18T21:18:11.689Z', requestId: 'test-request' };
 beforeEach(() => { vi.clearAllMocks(); vi.stubEnv('OPENAI_API_KEY', 'synthetic-test-key'); vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '20000'); });
+
+test('retries rolled-back admission conflicts and leaves quota and transport failures alone', async () => {
+  const conflict = new Error('Documents read from or written to the "rateLimits" table changed while this mutation was being run and on every subsequent retry.');
+  vi.useFakeTimers();
+  try {
+    const admit = vi.fn<() => Promise<null>>().mockRejectedValueOnce(conflict).mockResolvedValueOnce(null);
+    const successful = expect(admitWithConflictRetries(admit)).resolves.toBeNull();
+    await vi.runAllTimersAsync();
+    await successful;
+    expect(admit).toHaveBeenCalledTimes(2);
+
+    const ongoing = vi.fn<() => Promise<null>>().mockRejectedValue(conflict);
+    const throttled = expect(admitWithConflictRetries(ongoing)).rejects.toMatchObject({ data: { code: 'rate_limited' } });
+    await vi.runAllTimersAsync();
+    await throttled;
+    expect(ongoing).toHaveBeenCalledTimes(5);
+
+    for (const failure of [new ConvexError({ code: 'shared_limit' }), new Error('transport disconnected')]) {
+      const noRetry = vi.fn<() => Promise<null>>().mockRejectedValue(failure);
+      await expect(admitWithConflictRetries(noRetry)).rejects.toBe(failure);
+      expect(noRetry).toHaveBeenCalledOnce();
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 test('rejects unauthenticated and invalid requests before calling OpenAI', async () => {
   const t = convexTest(schema, modules);

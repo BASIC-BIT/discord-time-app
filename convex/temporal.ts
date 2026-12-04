@@ -3,6 +3,7 @@
 import { v, ConvexError, type Infer } from 'convex/values';
 import { action } from './_generated/server';
 import { internal } from './_generated/api';
+import { admitWithConflictRetries } from './admission';
 import { parseTemporalExpression } from '../api/src/temporal/index';
 import { DISCORD_TIMESTAMP_MAX_INPUT_CHARS } from '@hammer-overlay/discord-timestamp-routing';
 import type { TemporalParseResponse, TemporalRangeResult, TemporalRangeEndpoint, TemporalClarificationAlternative } from '../api/src/temporal/types';
@@ -105,7 +106,7 @@ export const parse = action({
     const eligibleForGuestFallback = validInstall && args.text.length <= GUEST_INPUT_LIMIT;
     const admit = async (useGuestQuota: boolean) => {
       try {
-        await ctx.runMutation(internal.limits.admit, useGuestQuota ? { guestInstallId: installId } : { eligibleForGuestFallback });
+        await admitWithConflictRetries(() => ctx.runMutation(internal.limits.admit, useGuestQuota ? { guestInstallId: installId } : { eligibleForGuestFallback }));
       } catch (error) {
         if (error instanceof ConvexError) throw error;
         if (error && typeof error === 'object' && 'data' in error && error.data && typeof error.data === 'object'
