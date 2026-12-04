@@ -131,12 +131,18 @@ test('bounds paid guest provider requests and output', async () => {
       await send(url, { body: '{}', headers: { 'Content-Length': '2', 'Content-Type': 'application/json' } });
     }
     await expect(send(url, { body: '{}' })).rejects.toThrow('limit exceeded');
-    await expect(guestModelFetch()(url, { body: 'x'.repeat(32769) })).rejects.toThrow('limit exceeded');
+    const sizeLimit = vi.fn();
+    await expect(guestModelFetch(sizeLimit)(url, { body: 'x'.repeat(65537) })).rejects.toThrow('limit exceeded');
+    expect(sizeLimit).toHaveBeenCalledWith('body');
     await expect(guestModelFetch()('https://api.openai.com/v1/chat/completions', { body: '{}' })).rejects.toThrow('Responses API');
     expect(provider).toHaveBeenCalledTimes(4);
     expect(JSON.parse(provider.mock.calls[0]![1]!.body as string)).toMatchObject({ max_output_tokens: 2048 });
     expect(new Headers(provider.mock.calls[0]![1]!.headers).get('content-length')).toBeNull();
     expect(new Headers(provider.mock.calls[0]![1]!.headers).get('content-type')).toBe('application/json');
+    const repair = JSON.stringify({ input: 'x'.repeat(40_000) });
+    await expect(guestModelFetch(sizeLimit)(url, { body: repair })).resolves.toMatchObject({ status: 200 });
+    expect(sizeLimit).toHaveBeenCalledOnce();
+    expect(provider).toHaveBeenCalledTimes(5);
     const onLimit = vi.fn();
     await expect(guestModelFetch(onLimit)(url, { body: 'invalid' })).rejects.toThrow('Invalid guest model request JSON');
     expect(onLimit).not.toHaveBeenCalled();

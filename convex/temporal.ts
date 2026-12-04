@@ -12,28 +12,28 @@ import { isGuestInstallId } from '../shared/guest-install-id';
 const MODEL = 'gpt-6-luna';
 const GUEST_INPUT_LIMIT = 1_024;
 const GUEST_MAX_MODEL_REQUESTS = 4;
-const GUEST_MAX_PROVIDER_REQUEST_BYTES = 32_768;
+const GUEST_MAX_PROVIDER_REQUEST_BYTES = 65_536;
 const GUEST_MAX_OUTPUT_TOKENS = 2_048;
+type GuestModelLimit = 'calls' | 'body' | 'output';
 
-export function guestModelFetch(onLimit?: (reason: 'budget' | 'output') => void): typeof fetch {
+export function guestModelFetch(onLimit?: (reason: GuestModelLimit) => void): typeof fetch {
   let calls = 0;
   return async (input, init) => {
     if (!String(input).endsWith('/responses')) throw new Error('Guest model requests require the Responses API.');
-    const limitExceeded = () => {
-      onLimit?.('budget');
+    const limitExceeded = (reason: GuestModelLimit) => {
+      onLimit?.(reason);
       return new Error('Guest model request limit exceeded.');
     };
     if (typeof init?.body !== 'string') throw new TypeError('Unsupported guest model request body.');
-    if (++calls > GUEST_MAX_MODEL_REQUESTS || init.body.length > GUEST_MAX_PROVIDER_REQUEST_BYTES) {
-      throw limitExceeded();
-    }
+    if (++calls > GUEST_MAX_MODEL_REQUESTS) throw limitExceeded('calls');
+    if (init.body.length > GUEST_MAX_PROVIDER_REQUEST_BYTES) throw limitExceeded('body');
     let body: string;
     try {
       body = JSON.stringify({ ...JSON.parse(init.body), max_output_tokens: GUEST_MAX_OUTPUT_TOKENS });
     } catch {
       throw new TypeError('Invalid guest model request JSON.');
     }
-    if (new TextEncoder().encode(body).length > GUEST_MAX_PROVIDER_REQUEST_BYTES) throw limitExceeded();
+    if (new TextEncoder().encode(body).length > GUEST_MAX_PROVIDER_REQUEST_BYTES) throw limitExceeded('body');
     const headers = new Headers(init.headers);
     headers.delete('content-length');
     const response = await fetch(input, { ...init, headers, body });
@@ -137,12 +137,14 @@ export const parse = action({
     let inputTokens = 0;
     let outputTokens = 0;
     let usageComplete = true;
-    const guard: { limit?: 'budget' | 'output' } = {};
+    const guard: { limit?: GuestModelLimit } = {};
     const guestLimitError = () => new ConvexError({
       code: 'guest_model_limit',
       message: guard.limit === 'output'
         ? 'Smart parsing could not finish its answer. Try a shorter expression.'
-        : 'Smart parsing reached its processing limit. Try a simpler expression.',
+        : guard.limit === 'body'
+          ? 'Smart parsing needed too much context. Try a shorter expression.'
+          : 'Smart parsing reached its processing limit. Try a simpler expression.',
     });
     try {
       result = await parseTemporalExpression({
@@ -192,7 +194,7 @@ export const parse = action({
         outputTokens: usageEvents ? outputTokens : result?.debug?.outputTokens ?? 0,
       };
       if (guest) {
-        console.info('Guest smart parse', { status, durationMs: Date.now() - started, ...tokens, usageComplete: result !== undefined && usageComplete });
+        console.info('Guest smart parse', { status, durationMs: Date.now() - started, ...tokens, limit: guard.limit, usageComplete: result !== undefined && usageComplete });
       }
       if (identity) {
         try {
