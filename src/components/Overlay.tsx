@@ -11,7 +11,6 @@ import { formatDiscordRange, formats, getFormatLabel, getRangeLabel, rangeFormat
 import { getUserTimezone } from '../lib/prompt';
 import { createAPIClient, TimeParserAPIError, TimeParserTimeoutError, TimeParserUnavailableError, type ParseAlternative, type ParseRangeResult, type ParseResponse } from '../lib/api-client';
 import { parseFallback } from '../lib/parse';
-import { getHostedAuthStatus } from '../lib/hosted-auth';
 import { canUseHostedFallback, parseHostedTime } from '../lib/hosted-parser';
 import { loadClipboardText } from '../lib/clipboard';
 import { HostedAccount } from './HostedAccount';
@@ -608,14 +607,11 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
             throw error; // Re-throw abort errors
           }
           const fallbackError = useLlmParsing && canUseHostedFallback(error) ? error : null;
-          const allowHostedFallback = fallbackError !== null && (fallbackError.endpointWarming ||
-            (await getHostedAuthStatus().catch(() => null))?.phase === 'signed_in');
-          if (!active()) return;
-          if (isFromClipboard && allowHostedFallback) {
+          if (isFromClipboard && fallbackError) {
             canRetryClipboardWithCloud = true;
             setCanRetryFallback(true);
           }
-          if (!isFromClipboard && fallbackError && allowHostedFallback) {
+          if (!isFromClipboard && fallbackError) {
             const localMessage = fallbackError.message;
             clearProgressTimers();
             setParseProgressMessage('Preparing smart fallback');
@@ -634,9 +630,9 @@ export function Overlay({ onClose, openToken }: OverlayProps) {
             } catch (hostedError) {
               if (hostedError instanceof Error && hostedError.name === 'AbortError') throw hostedError;
               const failure = hostedError instanceof TimeParserAPIError ? hostedError : new TimeParserAPIError('Smart fallback is unavailable. Try again shortly.', 503);
-              const message = failure.code === 'needs_clarification' ? failure.message : failure.code === 'sign_in_required' ? localMessage ?? failure.message : [localMessage, failure.message].filter(Boolean).join(' ');
+              const message = failure.code === 'sign_in_required' ? localMessage ?? failure.message : failure.message;
               error = new TimeParserAPIError(message, failure.status, failure.code, failure.alternatives, failure.generationId, failure.endpointWarming, failure.llmFallbackAttempted, failure.ambiguousTimeZone);
-              setCanRetryFallback(failure.code !== 'parse_timeout' && (failure.code === 'rate_limited' || (failure.status ?? 0) >= 500));
+              setCanRetryFallback(failure.code !== 'parse_timeout' && failure.code !== 'guest_unavailable' && (failure.code === 'rate_limited' || (failure.status ?? 0) >= 500));
             }
           }
           if (!result) {

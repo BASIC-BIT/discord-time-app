@@ -5,11 +5,13 @@ import { rateLimiter as limits } from './limits';
 import { api, internal } from './_generated/api';
 import { parseTemporalExpression } from '../api/src/temporal/index';
 import rateLimiter from '@convex-dev/rate-limiter/test';
+import { guestModelFetch } from './temporal';
+import type { TemporalParseResponse } from '../api/src/temporal/types';
 
 vi.mock('../api/src/temporal/index', () => ({ parseTemporalExpression: vi.fn() }));
 const modules = import.meta.glob('./**/*.ts');
 const args = { text: 'tmrw at seventeen hundred', tz: 'America/Indianapolis', now: '2026-11-18T21:18:11.689Z', requestId: 'test-request' };
-beforeEach(() => { vi.clearAllMocks(); vi.stubEnv('OPENAI_API_KEY', 'synthetic-test-key'); });
+beforeEach(() => { vi.clearAllMocks(); vi.stubEnv('OPENAI_API_KEY', 'synthetic-test-key'); vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '20000'); });
 
 test('rejects unauthenticated and invalid requests before calling OpenAI', async () => {
   const t = convexTest(schema, modules);
@@ -20,6 +22,93 @@ test('rejects unauthenticated and invalid requests before calling OpenAI', async
     await expect(user.action(api.temporal.parse, { ...args, ...invalid })).rejects.toThrow();
   }
   expect(parseTemporalExpression).not.toHaveBeenCalled();
+});
+
+const installId = '0475ca35-260e-49be-93ef-8de18415edc6';
+const guestArgs = { ...args, text: 'easter', installId };
+const guestResult: TemporalParseResponse = {
+  status: 'resolved', epoch: 1806249600, confidence: 1, method: 'agent+plan',
+  assumptions: [], ambiguity: [], validation: { passed: true, warnings: [], checks: [] },
+};
+
+test('rejects disabled and malformed guest requests ahead of Luna', async () => {
+  const t = convexTest(schema, modules);
+  rateLimiter.register(t);
+  await expect(t.action(api.temporal.parse, { ...guestArgs, installId: installId + '\n' })).rejects.toMatchObject({ data: { code: 'guest_invalid' } });
+  await expect(t.action(api.temporal.parse, { ...guestArgs, text: 'x'.repeat(1025) })).rejects.toMatchObject({ data: { code: 'guest_input_limit' } });
+  vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '');
+  await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'guest_unavailable' } });
+  expect(parseTemporalExpression).not.toHaveBeenCalled();
+});
+
+test('gives signed-out installs a Luna burst of ten and meters guests separately', async () => {
+  const t = convexTest(schema, modules);
+  rateLimiter.register(t);
+  vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
+  for (let i = 0; i < 10; i++) {
+    await expect(t.action(api.temporal.parse, guestArgs)).resolves.toMatchObject({ epoch: 1806249600 });
+  }
+  await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'rate_limited' } });
+  expect(parseTemporalExpression).toHaveBeenCalledTimes(10);
+  expect(parseTemporalExpression).toHaveBeenCalledWith(expect.objectContaining({ openaiModel: 'gpt-6-luna', openaiReasoningEffort: 'low', openaiFetch: expect.any(Function) }));
+  await t.run(async ctx => { expect(await ctx.db.query('users').collect()).toEqual([]); });
+});
+
+test('enforces the install, global guest and monthly quotas before Luna', async () => {
+  const t = convexTest(schema, modules);
+  rateLimiter.register(t);
+  await t.run(async ctx => {
+    expect((await limits.limit(ctx, 'guestInstallDaily', { key: installId, count: 100 })).ok).toBe(true);
+  });
+  await expect(t.action(api.temporal.parse, guestArgs)).rejects.toMatchObject({ data: { code: 'shared_limit', message: expect.stringContaining('This install') } });
+  await t.run(async ctx => { expect((await limits.limit(ctx, 'guestDaily', { count: 10000 })).ok).toBe(true); });
+  const another = { ...guestArgs, installId: '210f752b-1dd0-495a-808d-cb999c280d2c' };
+  await expect(t.action(api.temporal.parse, another)).rejects.toMatchObject({ data: { code: 'shared_limit', message: expect.stringContaining('shared') } });
+  expect(parseTemporalExpression).not.toHaveBeenCalled();
+  const monthly = convexTest(schema, modules);
+  rateLimiter.register(monthly);
+  vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '1');
+  vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
+  await expect(monthly.action(api.temporal.parse, guestArgs)).resolves.toMatchObject({ epoch: 1806249600 });
+  await expect(monthly.action(api.temporal.parse, another)).rejects.toMatchObject({ data: { code: 'shared_limit' } });
+  await expect(monthly.withIdentity({ subject: 'guest-budget-proof' }).action(api.temporal.parse, guestArgs)).resolves.toMatchObject({ epoch: 1806249600 });
+  expect(parseTemporalExpression).toHaveBeenCalledTimes(2);
+});
+
+test('bounds paid guest provider requests and output', async () => {
+  const provider = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'));
+  try {
+    const send = guestModelFetch();
+    const url = 'https://api.openai.com/v1/responses';
+    for (let i = 0; i < 4; i++) await send(url, { body: '{"max_output_tokens":100000}' });
+    await expect(send(url, { body: '{}' })).rejects.toThrow('limit exceeded');
+    await expect(guestModelFetch()(url, { body: 'x'.repeat(32769) })).rejects.toThrow('limit exceeded');
+    expect(provider).toHaveBeenCalledTimes(4);
+    expect(JSON.parse(provider.mock.calls[0]![1]!.body as string)).toMatchObject({ max_output_tokens: 2048 });
+  } finally { provider.mockRestore(); }
+});
+
+test('sends low reasoning and the output limit in the real Luna SDK request', async () => {
+  const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
+    JSON.stringify({ error: { message: 'Synthetic provider failure', type: 'invalid_request_error' } }),
+    { status: 400, headers: { 'Content-Type': 'application/json' } },
+  ));
+  try {
+    const real = await vi.importActual<typeof import('../api/src/temporal/index')>('../api/src/temporal/index');
+    await real.parseTemporalExpression({
+      text: 'easter', timeZone: args.tz, referenceInstant: args.now,
+      openaiApiKey: 'synthetic-test-key', openaiModel: 'gpt-6-luna', openaiReasoningEffort: 'low',
+      features: { planIr: true, deterministicPreflight: false, discordReferenceRouting: true },
+      openaiFetch: guestModelFetch(),
+    }).catch(() => undefined);
+    expect(provider).toHaveBeenCalled();
+    for (const [url, init] of provider.mock.calls) {
+      expect(String(url).endsWith('/responses')).toBe(true);
+      expect(JSON.parse(init!.body as string)).toMatchObject({
+        model: 'gpt-6-luna', reasoning: { effort: 'low' }, max_output_tokens: 2048,
+      });
+    }
+  } finally { provider.mockRestore(); }
 });
 
 test('uses Luna low, strips traces, and tracks usage separately for each user', async () => {

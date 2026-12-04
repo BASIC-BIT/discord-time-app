@@ -46,10 +46,15 @@ test('only recoverable parse failures qualify for the hosted retry', () => {
   }
 });
 
-test('signed-out users receive an explicit sign-in error and make no cloud request', async () => {
+test('signed-out users reuse a random install ID for guest fallback', async () => {
   fake.getToken.mockResolvedValue(null);
-  await expect(parseHostedTime('test', 'UTC', now, 'id', new AbortController().signal)).rejects.toMatchObject({ status: 401, code: 'sign_in_required' });
-  expect(fake.action).not.toHaveBeenCalled();
+  await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).resolves.toMatchObject({ epoch: 1795125600 });
+  const initial = fake.action.mock.calls[0][1].installId;
+  expect(initial).toMatch(/^[0-9a-f-]{36}$/);
+  fake.getToken.mockRejectedValue(new Error('Could not refresh sign-in'));
+  await parseHostedTime('easter', 'UTC', now, 'retry', new AbortController().signal);
+  expect(fake.action.mock.calls[1][1].installId).toBe(initial);
+  expect(fake.setAuth).not.toHaveBeenCalled();
 });
 
 test('unconfigured builds keep the original local failure and make no auth request', async () => {

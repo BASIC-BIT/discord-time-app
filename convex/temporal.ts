@@ -9,6 +9,23 @@ import type { TemporalParseResponse, TemporalRangeResult, TemporalRangeEndpoint,
 import { Temporal } from '@js-temporal/polyfill';
 
 const MODEL = 'gpt-6-luna';
+const GUEST_INPUT_LIMIT = 1_024;
+const GUEST_MAX_MODEL_REQUESTS = 4;
+const GUEST_MAX_PROVIDER_REQUEST_BYTES = 32_768;
+const GUEST_MAX_OUTPUT_TOKENS = 2_048;
+
+export function guestModelFetch(): typeof fetch {
+  let calls = 0;
+  return async (input, init) => {
+    if (++calls > GUEST_MAX_MODEL_REQUESTS || typeof init?.body !== 'string'
+      || new TextEncoder().encode(init.body).length > GUEST_MAX_PROVIDER_REQUEST_BYTES) {
+      throw new Error('Guest model request limit exceeded.');
+    }
+    const body = JSON.parse(init.body);
+    body.max_output_tokens = GUEST_MAX_OUTPUT_TOKENS;
+    return fetch(input, { ...init, body: JSON.stringify(body) });
+  };
+}
 const precision = v.union(v.literal('date'), v.literal('time'), v.literal('datetime'), v.literal('relative'));
 const canonical = v.object({ isoInstant:v.string(), zonedDateTime:v.string(), timeZone:v.string(), precision, weekday:v.optional(v.string()) });
 const endpoint = v.object({ epoch:v.number(), suggestedFormatIndex:v.number(), canonical });
@@ -38,11 +55,21 @@ function publicAlternative(value: TemporalClarificationAlternative) {
 }
 
 export const parse = action({
-  args: { text: v.string(), tz: v.string(), now: v.string(), requestId: v.string() },
+  args: { text: v.string(), tz: v.string(), now: v.string(), requestId: v.string(), installId: v.optional(v.string()) },
   returns: publicResponse,
   handler: async (ctx, args): Promise<Infer<typeof publicResponse>> => {
     const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use hosted parsing.' });
+    const guest = !identity;
+    const installId = args.installId ?? '';
+    if (guest && !installId) {
+      throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use hosted parsing.' });
+    }
+    if (guest && (installId.length !== 36 || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(installId))) {
+      throw new ConvexError({ code: 'guest_invalid', message: 'Guest smart parsing could not identify this install.' });
+    }
+    if (guest && args.text.length > GUEST_INPUT_LIMIT) {
+      throw new ConvexError({ code: 'guest_input_limit', message: 'Guest smart parsing supports up to 1,024 characters. Shorten the input or sign in.' });
+    }
     if (!args.text.trim() || args.text.length > DISCORD_TIMESTAMP_MAX_INPUT_CHARS || !args.requestId || args.requestId.length > 128) {
       throw new ConvexError('Invalid temporal request.');
     }
@@ -52,7 +79,7 @@ export const parse = action({
     catch { throw new ConvexError('Invalid timezone.'); }
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) throw new ConvexError('Hosted parsing is not configured yet.');
-    await ctx.runMutation(internal.limits.admit, {});
+    await ctx.runMutation(internal.limits.admit, guest ? { installId } : {});
     const started = Date.now();
     const deadline = AbortSignal.timeout(30_000);
     let result: TemporalParseResponse | undefined;
@@ -65,6 +92,7 @@ export const parse = action({
         text: args.text, timeZone: args.tz, referenceInstant: args.now,
         requestId: args.requestId, openaiApiKey: apiKey,
         openaiModel: MODEL, openaiReasoningEffort: 'low',
+        ...(guest ? { openaiFetch: guestModelFetch() } : {}),
         features: { planIr: true, deterministicPreflight: false, discordReferenceRouting: true },
         signal: deadline,
         deadlineMs: started + 30_000,
@@ -99,13 +127,20 @@ export const parse = action({
       if (deadline.aborted) throw new ConvexError({ code: 'parse_timeout', message: 'Smart parsing took too long. Try rewording the expression or choose the date and time.' });
       throw new ConvexError('Hosted parsing is unavailable. Try again shortly.');
     } finally {
-      try { await ctx.runMutation(internal.usage.record, {
-        requestId: args.requestId, model: MODEL, status: deadline.aborted ? 'timeout' : result?.status ?? 'error',
-        durationMs: Date.now() - started, inputLength: args.text.length,
-        inputTokens: usageEvents ? inputTokens : result?.debug?.inputTokens ?? 0,
-        outputTokens: usageEvents ? outputTokens : result?.debug?.outputTokens ?? 0,
-        usageComplete: result !== undefined && usageComplete,
-      }); } catch { console.warn('Could not record parsing usage', { requestId: args.requestId }); }
+      const status = deadline.aborted ? 'timeout' : result?.status ?? 'error';
+      if (guest) {
+        console.info('Guest smart parse', { status, durationMs: Date.now() - started, inputTokens, outputTokens, usageComplete: result !== undefined && usageComplete });
+      } else {
+        try {
+          await ctx.runMutation(internal.usage.record, {
+            requestId: args.requestId, model: MODEL, status,
+            durationMs: Date.now() - started, inputLength: args.text.length,
+            inputTokens: usageEvents ? inputTokens : result?.debug?.inputTokens ?? 0,
+            outputTokens: usageEvents ? outputTokens : result?.debug?.outputTokens ?? 0,
+            usageComplete: result !== undefined && usageComplete,
+          });
+        } catch { console.warn('Could not record parsing usage', { requestId: args.requestId }); }
+      }
     }
   },
 });

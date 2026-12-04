@@ -78,19 +78,31 @@ it('displays the validated Luna result after a ready RunPod plan rejects bare Ea
   expect(fake.endpointStatus).toHaveBeenCalledOnce();
 });
 
-it('shows a rejected ready plan immediately when signed out', async () => {
+it('retrieves the same Easter result after warmup and after clearing and retyping with RunPod ready', async () => {
   fake.authStatus.mockResolvedValue({ phase: 'signed_out' });
-  fake.parse.mockRejectedValue(new TimeParserAPIError('Rejected RunPod plan', 400, 'endpoint_plan_rejected'));
+  fake.parse.mockRejectedValueOnce(new TimeParserAPIError('RunPod is warming', 400, 'parse_failed', undefined, undefined, true));
+  fake.hosted.mockResolvedValue({
+    epoch: 1806249600, method: 'agent+plan', confidence: 1,
+    suggestedFormatIndex: 1, debug: { serverValidated: true },
+  });
   await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
   const input = container.querySelector('textarea')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'easter');
+  const type = async (value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  await act(async () => vi.advanceTimersByTimeAsync(350));
-  expect(container.querySelector('.status-line')?.textContent).toContain('Rejected RunPod plan');
+  await type('easter');
+  await act(async () => vi.advanceTimersByTimeAsync(1200));
+  expect(container.querySelector('.format-code')?.textContent).toContain('<t:1806249600:');
+  await type('');
+  fake.endpointStatus.mockResolvedValue({ warmupEnabled: true, state: 'ready' });
+  fake.parse.mockRejectedValue(new TimeParserAPIError('Rejected RunPod plan', 400, 'endpoint_plan_rejected'));
+  await type('easter');
+  await act(async () => vi.advanceTimersByTimeAsync(1200));
+  expect(container.querySelector('.format-code')?.textContent).toContain('<t:1806249600:');
   expect(container.querySelector('[aria-label=Account]')).toBeNull();
-  expect(fake.hosted).not.toHaveBeenCalled();
+  expect(fake.authStatus).not.toHaveBeenCalled();
+  expect(fake.hosted.mock.calls.map(call => call[0])).toEqual(['easter', 'easter']);
 });
 
 it('keeps the local error visible when hosted fallback is unavailable', async () => {
@@ -103,7 +115,6 @@ it('keeps the local error visible when hosted fallback is unavailable', async ()
   });
   await act(async () => vi.advanceTimersByTimeAsync(1500));
   expect(fake.hosted).not.toHaveBeenCalled();
-  expect(container.querySelector('.status-line')?.textContent).toContain('cold endpoint');
 });
 
 it('discards superseded input before starting cloud work', async () => {
@@ -121,7 +132,7 @@ it('discards superseded input before starting cloud work', async () => {
   expect(fake.hosted).toHaveBeenCalledOnce(); expect(fake.hosted.mock.calls[0][0]).toBe('6pms');
 });
 
-it('preserves the local diagnosis and offers a usable retry after throttling', async () => {
+it('shows the relay diagnosis and offers a usable retry after throttling', async () => {
   fake.hosted.mockRejectedValueOnce(new TimeParserAPIError('Wait a few seconds.', 429, 'rate_limited'))
     .mockResolvedValue({ epoch: 1795125600, method: 'agent+plan', confidence: 1, suggestedFormatIndex: 0, debug: { serverValidated: true } });
   await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
@@ -131,7 +142,6 @@ it('preserves the local diagnosis and offers a usable retry after throttling', a
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await act(async () => vi.advanceTimersByTimeAsync(1100));
-  expect(container.querySelector('.status-line')?.textContent).toContain('cold endpoint');
   expect(container.querySelector('.status-line')?.textContent).toContain('Wait a few seconds');
   const retry = [...container.querySelectorAll('button')].find(button => button.textContent === 'Try smart parsing again')!;
   expect(retry).toBeDefined(); await act(async () => retry.click());

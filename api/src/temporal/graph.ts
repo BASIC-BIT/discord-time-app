@@ -186,6 +186,7 @@ export interface TemporalGraphOptions {
   openaiApiKey?: string;
   openaiModel?: string;
   openaiReasoningEffort?: string;
+  openaiFetch?: typeof fetch;
   planIrEndpoint?: TemporalPlanIrEndpointConfig;
   planIrEndpointObserver?: { onSuccess: () => void; onFailure: (error: string) => void };
   modelCost?: TemporalModelCostConfig;
@@ -1191,7 +1192,7 @@ async function runAgentGraph(
     finalizeCandidateTool,
     askClarificationTool,
   ];
-  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options.onModelUsage);
+  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options.onModelUsage, options.openaiFetch);
   const modelWithTools = model.bindTools(tools, { parallel_tool_calls: true });
 
   const llmCall = async (state: typeof MessagesAnnotation.State) => {
@@ -1405,7 +1406,7 @@ async function runPlanIrAttempt(
   const agentContext = collectTemporalAgentContext(request);
   const langfuseHandler = await createLangfuseHandler(options, request);
   const callbacks = langfuseHandler === null ? undefined : [langfuseHandler];
-  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options.onModelUsage);
+  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options.onModelUsage, options.openaiFetch);
   const planner = model.withStructuredOutput(OpenAiTemporalPlanPlannerSchema, { includeRaw: true });
   const system = planIrSystemPrompt(request, agentContext);
   const human = JSON.stringify({ text: request.text, calendarContext: request.calendarContext });
@@ -3273,7 +3274,7 @@ async function validateDeterministicResolvedResponse(
 
   const modelName = options.openaiModel ?? DEFAULT_OPENAI_MODEL;
   const reasoningEffort = options.openaiReasoningEffort ?? DEFAULT_OPENAI_REASONING_EFFORT;
-  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options.onModelUsage);
+  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options.onModelUsage, options.openaiFetch);
   const trace: TemporalAgentTraceStep[] = [];
   const langfuseHandler = await createLangfuseHandler(options, request);
   const callbacks = langfuseHandler === null ? undefined : [langfuseHandler];
@@ -4507,7 +4508,7 @@ async function runSemanticConsistencyGate(
   }
   const modelName = options.openaiModel ?? DEFAULT_OPENAI_MODEL;
   const reasoningEffort = options.openaiReasoningEffort ?? DEFAULT_OPENAI_REASONING_EFFORT;
-  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options.onModelUsage);
+  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options.onModelUsage, options.openaiFetch);
   const validator = model.withStructuredOutput(SemanticConsistencyGateSchema);
   const langfuseHandler = await createLangfuseHandler(options, request);
   const callbacks = langfuseHandler === null ? undefined : [langfuseHandler];
@@ -5966,7 +5967,7 @@ function ensureGenerationId(response: TemporalParseResponse): void {
   response.generationId ??= `tp_${randomUUID()}`;
 }
 
-function createChatModel(apiKey: string, model: string, reasoningEffort: string, onUsage?: TemporalGraphOptions['onModelUsage']): ChatOpenAI {
+function createChatModel(apiKey: string, model: string, reasoningEffort: string, onUsage?: TemporalGraphOptions['onModelUsage'], openaiFetch?: typeof fetch): ChatOpenAI {
   const callbacks: ChatOpenAI['callbacks'] = onUsage === undefined ? [] : [{
     handleLLMEnd(output) {
       const generation = output.generations[0]?.[0];
@@ -5977,7 +5978,13 @@ function createChatModel(apiKey: string, model: string, reasoningEffort: string,
     handleLLMError() { onUsage(null); },
   }];
   if (model.startsWith('gpt-5') || model.startsWith('gpt-6')) {
-    return new ChatOpenAI({ apiKey, model, callbacks, reasoning: { effort: normalizeReasoningEffort(reasoningEffort), summary: 'auto' }, useResponsesApi: true });
+    const reasoning = { effort: normalizeReasoningEffort(reasoningEffort), summary: 'auto' as const };
+    return new ChatOpenAI({
+      apiKey, model, callbacks, useResponsesApi: true, reasoning,
+      // This SDK version does not recognize GPT-6 in its reasoning-model check.
+      ...(model.startsWith('gpt-6') ? { modelKwargs: { reasoning } } : {}),
+      ...(openaiFetch ? { configuration: { fetch: openaiFetch }, maxRetries: 0 } : {}),
+    });
   }
   return new ChatOpenAI({ apiKey, model, callbacks, temperature: 0 });
 }
