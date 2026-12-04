@@ -9,6 +9,8 @@ vi.mock('./hosted-auth', () => ({ getHostedAuthToken: fake.getToken, get hostedC
 vi.mock('convex/browser', () => ({ ConvexHttpClient: class { action = fake.action; setAuth = fake.setAuth; } }));
 const now = '2026-11-18T21:18:11.689Z';
 beforeEach(() => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal('localStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
   vi.clearAllMocks(); fake.configured = true; fake.getToken.mockResolvedValue('test-session-token');
   fake.action.mockResolvedValue({ status: 'resolved', epoch: 1795125600, method: 'agent+plan', confidence: 0.9, validation: { passed: true } });
 });
@@ -47,8 +49,9 @@ test('only recoverable parse failures qualify for the hosted retry', () => {
 });
 
 test('signed-out users replace an invalid install ID and reuse the replacement', async () => {
-  const setItem = vi.fn();
-  vi.stubGlobal('localStorage', { getItem: () => 'invalid-install-id', setItem });
+  let stored = 'invalid-install-id';
+  const setItem = vi.fn((_, value: string) => { stored = value; });
+  vi.stubGlobal('localStorage', { getItem: () => stored, setItem });
   fake.getToken.mockResolvedValue(null);
   await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).resolves.toMatchObject({ epoch: 1795125600 });
   const initial = fake.action.mock.calls[0][1].installId;
@@ -57,6 +60,19 @@ test('signed-out users replace an invalid install ID and reuse the replacement',
   await parseHostedTime('easter', 'UTC', now, 'retry', new AbortController().signal);
   expect(fake.action.mock.calls[1][1].installId).toBe(initial);
   expect(fake.setAuth).not.toHaveBeenCalled();
+});
+
+test('guests require a durable install ID and signed-in parsing survives storage failure', async () => {
+  vi.stubGlobal('localStorage', {
+    getItem: () => null,
+    setItem: () => { throw new Error('Storage unavailable'); },
+  });
+  const signal = new AbortController().signal;
+  fake.getToken.mockResolvedValueOnce(null);
+  await expect(parseHostedTime('easter', 'UTC', now, 'guest', signal)).rejects.toMatchObject({ code: 'sign_in_required' });
+  expect(fake.action).not.toHaveBeenCalled();
+  await expect(parseHostedTime('easter', 'UTC', now, 'signed-in', signal)).resolves.toMatchObject({ epoch: 1795125600 });
+  expect(fake.action).toHaveBeenCalledWith(expect.anything(), { text: 'easter', tz: 'UTC', now, requestId: 'signed-in' });
 });
 
 test('a refresh failure keeps the signed-in quota separate', async () => {
@@ -87,9 +103,18 @@ test('guest quotas offer the separate signed-in pool without asking authenticate
   }
 });
 
+test('authenticated requests send an install ID only after reaching the account daily cap', async () => {
+  fake.action.mockRejectedValueOnce(new ConvexError({ code: 'account_daily_limit', message: 'Try later.' }));
+  const signal = new AbortController().signal;
+  await expect(parseHostedTime('easter', 'UTC', now, 'overflow', signal)).resolves.toMatchObject({ epoch: 1795125600 });
+  const args = { text: 'easter', tz: 'UTC', now, requestId: 'overflow' };
+  expect(fake.action).toHaveBeenNthCalledWith(1, expect.anything(), args);
+  expect(fake.action).toHaveBeenNthCalledWith(2, expect.anything(), { ...args, installId: expect.any(String) });
+});
+
 test('validated results skip redundant overlay verification', async () => {
   const result = await parseHostedTime('test', 'UTC', now, 'id', new AbortController().signal);
-  expect(fake.action).toHaveBeenCalledWith(expect.anything(), { text: 'test', tz: 'UTC', now, requestId: 'id', installId: expect.any(String) });
+  expect(fake.action).toHaveBeenCalledWith(expect.anything(), { text: 'test', tz: 'UTC', now, requestId: 'id' });
   expect(fake.setAuth).toHaveBeenCalledWith('test-session-token');
   expect(result?.debug?.serverValidated).toBe(true);
   fake.action.mockResolvedValue({ status: 'resolved', epoch: 1, validation: { passed: false } });

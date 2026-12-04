@@ -5,19 +5,17 @@ import { ConvexError } from 'convex/values';
 import { TimeParserAPIError, type ParseResponse } from './api-client';
 import { isGuestInstallId } from '../../shared/guest-install-id';
 
-let guestInstallId: string | undefined;
-
-function getGuestInstallId(): string {
-  if (guestInstallId) return guestInstallId;
+function getGuestInstallId(): string | undefined {
   try {
     const key = 'hammeroverlay-guest-install-id';
     const stored = localStorage.getItem(key) ?? '';
-    guestInstallId = isGuestInstallId(stored) ? stored : crypto.randomUUID();
-    localStorage.setItem(key, guestInstallId);
+    if (isGuestInstallId(stored)) return stored;
+    const installId = crypto.randomUUID();
+    localStorage.setItem(key, installId);
+    return installId;
   } catch {
-    guestInstallId ??= crypto.randomUUID();
+    return undefined;
   }
-  return guestInstallId;
 }
 
 export function canUseHostedFallback(error: unknown): error is TimeParserAPIError {
@@ -34,6 +32,10 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
     throw new TimeParserAPIError('Could not refresh smart parsing sign-in. Please sign in again.', 401, 'sign_in_required');
   });
   if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+  const installId = token ? undefined : getGuestInstallId();
+  if (!token && !installId) {
+    throw new TimeParserAPIError('Guest smart parsing could not save its install ID. You can sign in to continue.', 401, 'sign_in_required');
+  }
   const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
   if (token) client.setAuth(token);
   // shortcut: Convex actions cannot be cancelled by the client; discard stale results and bound server work.
@@ -43,8 +45,21 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
     signal.addEventListener('abort', onAbort, { once: true });
     if (signal.aborted) onAbort();
   });
+  const args = { text, tz, now, requestId };
+  const parse = async () => {
+    try {
+      return await client.action(api.temporal.parse, installId ? { ...args, installId } : args);
+    } catch (error) {
+      // The account cap is checked before any paid work. Only this rejection can use guest overflow.
+      if (!token || signal.aborted || !(error instanceof ConvexError) ||
+        typeof error.data !== 'object' || error.data?.code !== 'account_daily_limit') throw error;
+      const overflowInstallId = getGuestInstallId();
+      if (!overflowInstallId) throw error;
+      return client.action(api.temporal.parse, { ...args, installId: overflowInstallId });
+    }
+  };
   let result;
-  try { result = await Promise.race([client.action(api.temporal.parse, { text, tz, now, requestId, installId: getGuestInstallId() }), aborted]); }
+  try { result = await Promise.race([parse(), aborted]); }
   catch (error) {
     if (error instanceof ConvexError && error.data && typeof error.data === 'object') {
       const data = error.data as { code?: string; message?: string };
