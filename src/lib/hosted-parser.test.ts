@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { TimeParserAPIClient, TimeParserAPIError } from './api-client';
-import { allowGuestCloudFallback, canUseHostedFallback, parseHostedTime } from './hosted-parser';
+import { canUseHostedFallback, parseHostedTime } from './hosted-parser';
 import { ConvexError } from 'convex/values';
 
 const fake = vi.hoisted(() => ({ action: vi.fn(), query: vi.fn(), getToken: vi.fn(), setAuth: vi.fn(), invoke: vi.fn(), configured: true }));
@@ -11,7 +11,6 @@ const now = '2026-11-18T21:18:11.689Z';
 beforeEach(() => {
   const storage = new Map<string, string>();
   vi.stubGlobal('localStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
-  expect(allowGuestCloudFallback()).toBe(true);
   vi.clearAllMocks(); fake.configured = true; fake.getToken.mockResolvedValue('test-session-token');
   fake.query.mockResolvedValue(true);
   fake.action.mockResolvedValue({ status: 'resolved', epoch: 1795125600, method: 'agent+plan', confidence: 0.9, validation: { passed: true } });
@@ -53,7 +52,7 @@ test('only recoverable parse failures qualify for the hosted retry', () => {
 test('signed-out users replace an invalid install ID and reuse the replacement', async () => {
   let stored = 'invalid-install-id';
   const setItem = vi.fn((_, value: string) => { stored = value; });
-  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'hammeroverlay-guest-install-id' ? stored : 'true', setItem });
+  vi.stubGlobal('localStorage', { getItem: () => stored, setItem });
   fake.getToken.mockResolvedValue(null);
   await expect(parseHostedTime('easter', 'UTC', now, 'id', new AbortController().signal)).resolves.toMatchObject({ epoch: 1795125600 });
   const initial = fake.action.mock.calls[0][1].installId;
@@ -85,17 +84,17 @@ test('disabled guest fallback never sends expression data to the deployment', as
   expect(fake.action).not.toHaveBeenCalled();
 });
 
-test('an existing guest install ID does not authorize cloud fallback', async () => {
+test('signed-out fallback reuses an install ID from an older build without a saved approval', async () => {
   const storage = new Map<string, string>([['hammeroverlay-guest-install-id', '0475ca35-260e-49be-93ef-8de18415edc6']]);
   vi.stubGlobal('localStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
   fake.getToken.mockResolvedValue(null);
   const signal = new AbortController().signal;
-  await expect(parseHostedTime('easter', 'UTC', now, 'guest', signal)).rejects.toMatchObject({ code: 'guest_consent_required' });
-  expect(fake.action).not.toHaveBeenCalled();
-  expect(allowGuestCloudFallback()).toBe(true);
   await expect(parseHostedTime('easter', 'UTC', now, 'guest', signal)).resolves.toMatchObject({ epoch: 1795125600 });
   await expect(parseHostedTime('easter', 'UTC', now, 'later', signal)).resolves.toMatchObject({ epoch: 1795125600 });
   expect(fake.action).toHaveBeenCalledTimes(2);
+  expect(fake.action).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+    installId: '0475ca35-260e-49be-93ef-8de18415edc6',
+  }));
 });
 
 test('cancelled guest availability checks never send an expression', async () => {

@@ -21,7 +21,7 @@
     "start": "tauri dev",
     "test:desktop": "python3 scripts/desktop_smoke.py",
     "test:manual": "node --test src/lib/manualDateTime.test.ts",
-    "test:relay": "vitest run convex/temporal.test.ts src/lib/hosted-parser.test.ts src/lib/hosted-auth.test.ts src/lib/clipboard.test.ts src/components/HostedAccount.test.tsx src/components/Overlay.test.tsx src/App.test.tsx",
+    "test:relay": "vitest run convex/temporal.test.ts src/lib/hosted-parser.test.ts src/lib/hosted-auth.test.ts src/lib/clipboard.test.ts src/components/HostedAccount.test.tsx src/components/Overlay.test.tsx src/components/Settings.test.tsx src/App.test.tsx",
     "test:release-config": "node --test scripts/check-hosted-release-config.test.mjs",
     "typecheck": "tsc --noEmit && tsc -p convex/tsconfig.json --noEmit"
   },
