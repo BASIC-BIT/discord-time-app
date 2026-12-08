@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
 import { HostedAccount } from './HostedAccount';
 
@@ -386,10 +387,20 @@ export function Settings({ onClose }: SettingsProps) {
               <input
                 type="checkbox"
                 checked={settings.use_llm_parsing}
+                aria-describedby="cloud-fallback-help"
                 onChange={(e) => handleSettingChange('use_llm_parsing', e.target.checked)}
               />
-              <span>Use cloud AI fallback (may send your expression and time context to Convex and OpenAI)</span>
+              <span>Use cloud AI fallback</span>
             </label>
+            <p className="setting-help" id="cloud-fallback-help">
+              If the first parser can’t resolve a time, cloud fallback can send your expression, time zone, and reference time to Convex and OpenAI.{' '}
+              <a className="account-link" href="https://hammeroverlay.basicbit.net/privacy.html" target="_blank" rel="noopener noreferrer"
+                onClick={event => {
+                  if (!isTauri()) return;
+                  event.preventDefault();
+                  void openUrl(event.currentTarget.href).catch(() => setError('Could not open the privacy policy.'));
+                }}>Privacy policy</a>
+            </p>
             <label className="setting-item">
               <input
                 type="checkbox"

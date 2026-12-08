@@ -20,7 +20,7 @@ Set the server-only Convex variable `GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT` to en
 
 ### Guest production rollout
 
-The first time a signed-out expression needs cloud fallback, the overlay asks for permission to send it to Convex and OpenAI. This applies to new and upgraded installs. The overlay saves permission locally, and later guest fallbacks run automatically while cloud fallback is enabled in Settings. A guest install must be able to persist its random quota ID. If it cannot, the overlay offers browser sign-in and leaves local parsing available.
+Guest fallback runs automatically while cloud fallback is enabled in Settings. Settings explains what is sent to Convex and OpenAI and links to the public privacy policy. Update the public policy to describe Settings and automatic guest fallback when shipping this change. Version 0.1.11 asks for one-time approval. A guest install must be able to persist its random quota ID. If it cannot, the overlay offers browser sign-in and leaves local parsing available.
 
 Before publishing or enabling guest access in production, update the public privacy policy to describe signed-out fallback, the expression, time zone and reference time sent to Convex and OpenAI, and the random per-install quota ID. Verify the policy and disclosure from the release build and smoke-test bare Easter signed out in the exact Windows MSI. Document the production allowance and verify that deployment before publishing. Merging the implementation does not enable the production allowance.
 
@@ -101,7 +101,7 @@ Release builds require dedicated public repository variables `RELEASE_CONVEX_URL
 
 Detailed hosted usage rows are retained for 30 days, matching the sidecar default. A daily Convex job deletes expired rows in batches of 200 and schedules another batch whenever a batch is full. Lifetime per-user totals remain. Usage is per admitted attempt, not per caller-supplied request ID: a paid retry is another attempt and must not disappear from accounting. Rejected admission consumes no quota or usage row. Failed-result ambiguity diagnostics are generic, and clarification questions are returned only for actual clarification responses.
 
-The saved Use cloud AI fallback preference gates the Convex relay. The overlay explains before typing that the fallback can send the expression, time zone, and reference time to Convex and OpenAI. Unknown or unreadable settings keep it disabled until settings load successfully. Native device polling accepts intervals from 1 to 60 seconds, caps each wait at the authorization deadline, and uses saturating backoff.
+The saved Use cloud AI fallback preference gates the Convex relay. Unknown or unreadable settings keep it disabled until settings load successfully. Native device polling accepts intervals from 1 to 60 seconds, caps each wait at the authorization deadline, and uses saturating backoff.
 
 A relay deadline is returned as `parse_timeout` and recorded as a timeout attempt. The overlay explains the timeout without a paid retry button; rewording or the manual date/time picker remains available. Late parser returns cannot escape the deadline.
 
