@@ -20,7 +20,7 @@ Set the server-only Convex variable `GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT` to en
 
 ### Guest production rollout
 
-Guest fallback runs automatically while cloud fallback is enabled in Settings. Settings explains what is sent to Convex and OpenAI and links to the public privacy policy. Update the public policy to describe Settings and automatic guest fallback when shipping this change. Version 0.1.11 asks for one-time approval. A guest install must be able to persist its random quota ID. If it cannot, the overlay offers browser sign-in and leaves local parsing available.
+Guest fallback runs automatically while cloud fallback is enabled in Settings. Settings explains what is sent to Convex and OpenAI and links to the public privacy policy. Update the public policy to describe Settings and automatic guest fallback when shipping this change. Version 0.1.11 asks for one-time approval. Its Not now action dismissed that attempt without saving a preference. After updating, the saved Settings toggle controls cloud fallback. A guest install must be able to persist its random quota ID. If it cannot, the overlay offers browser sign-in and leaves local parsing available.
 
 Before publishing or enabling guest access in production, update the public privacy policy to describe signed-out fallback, the expression, time zone and reference time sent to Convex and OpenAI, and the random per-install quota ID. Verify the policy and disclosure from the release build and smoke-test bare Easter signed out in the exact Windows MSI. Document the production allowance and verify that deployment before publishing. Merging the implementation does not enable the production allowance.
 
