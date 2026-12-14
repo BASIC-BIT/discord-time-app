@@ -13,7 +13,70 @@ env:
   VITE_CLERK_OAUTH_CLIENT_ID: ${{ vars.VITE_CLERK_OAUTH_CLIENT_ID }}
 
 jobs:
+  select-ci:
+    if: >-
+      github.event_name == 'pull_request' && github.run_attempt == 1 &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      !contains(github.event.pull_request.labels.*.name, 'ci:full')
+    permissions:
+      contents: read
+    uses: BITRATE-Labs/ci-select/.github/workflows/select-ci.yml@v1
+    with:
+      checks: |
+        {
+          "windows": "Build and test the Windows Tauri app, frontend, API sidecar, Rust code, release configuration and updater harness. Keep any dependency, shared source, build or Windows-specific change. Linux-only tooling, research and operational notes can be outside scope.",
+          "linux": "Run the native Linux desktop suite with WebKitGTK, tauri-driver, overlay, picker, settings, hotkey, clipboard and offline routing tests. Keep shared UI, API, native dependencies and test infrastructure. Windows updater or installer changes can be unrelated.",
+          "temporal": "Run the configured live temporal parsing smoke and model evaluation. Keep parsing and routing behavior, model and prompt configuration, API contracts, date handling, accuracy fixtures, dependencies and evaluation code. Display-only styling or OS packaging can be unrelated."
+        }
+    secrets:
+      decisions-api-key: ${{ secrets.CI_DECISIONS_API_KEY }}
+
+  # Double-check direct inputs only when Luna proposes a skip. Any missing output keeps coverage.
+  protect-inputs:
+    needs: select-ci
+    if: needs.select-ci.result == 'success' && needs.select-ci.outputs.skip-list != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions:
+      contents: read
+    outputs:
+      windows: ${{ steps.scope.outputs.windows }}
+      linux: ${{ steps.scope.outputs.linux }}
+      temporal: ${{ steps.scope.outputs.temporal }}
+    steps:
+      - id: scope
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          SKIPS: ${{ needs.select-ci.outputs.skip-list }}
+        with:
+          script: |
+            const { base, head } = context.payload.pull_request;
+            const { data: { files } } = await github.request("GET /repos/{owner}/{repo}/compare/{basehead}", {
+              ...context.repo, basehead: base.sha + "..." + head.sha, per_page: 1,
+            });
+            if (!files?.length || files.length >= 300 || files.some(f => !f.filename || (f.status === "renamed" && !f.previous_filename))) return;
+            const paths = files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean));
+            const touches = pattern => paths.some(path => pattern.test(path));
+            const proposed = id => process.env.SKIPS.includes("," + id + ",");
+            if (touches(/^(?:\.github\/(?:workflows\/build\.yml|ci-context\.md)|package(?:-lock)?\.json|shared\/|src-tauri\/)/)) return;
+            const desktop = touches(/^(?:src\/|api\/|vite\.config\.|tsconfig.*\.json|index\.html|public\/)/);
+            if (proposed("windows") && !desktop && !touches(/^(?:updater\/|scripts\/(?:.*updater|prepare-api-sidecar|.*\.ps1)|convex\/)/)) {
+              core.setOutput("windows", "skip");
+            }
+            if (proposed("linux") && !desktop && !touches(/^(?:scripts\/.*desktop|docker\/|pyproject\.toml|uv\.lock)/)) {
+              core.setOutput("linux", "skip");
+            }
+            if (proposed("temporal") && !touches(/^(?:api\/|convex\/|ml\/|src\/lib\/|scripts\/.*temporal)/)) {
+              core.setOutput("temporal", "skip");
+            }
+
   build-test:
+    needs: protect-inputs
+    if: >-
+      !cancelled() && (needs.protect-inputs.result != 'success' ||
+      needs.protect-inputs.outputs.windows != 'skip' || needs.protect-inputs.outputs.temporal != 'skip')
     strategy:
       fail-fast: false
       matrix:
@@ -72,6 +135,7 @@ jobs:
         run: npm test
 
       - name: Run live temporal smoke tests if configured
+        if: needs.protect-inputs.result != 'success' || needs.protect-inputs.outputs.temporal != 'skip'
         working-directory: api
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -81,6 +145,7 @@ jobs:
         run: npm run test:temporal:live
 
       - name: Run temporal model evals if configured
+        if: needs.protect-inputs.result != 'success' || needs.protect-inputs.outputs.temporal != 'skip'
         working-directory: api
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -161,6 +226,12 @@ jobs:
           echo "✅ Build artifacts are available in the Actions artifacts"
 
   linux-desktop:
+    needs: protect-inputs
+    # Keep at least one copy of the offline test suite on every PR.
+    if: >-
+      !cancelled() && (needs.protect-inputs.result != 'success' ||
+      needs.protect-inputs.outputs.linux != 'skip' ||
+      (needs.protect-inputs.outputs.windows == 'skip' && needs.protect-inputs.outputs.temporal == 'skip'))
     runs-on: ubuntu-24.04
     container:
       image: node:24-bookworm@sha256:14078204b6bb268c107ceff6d3c43f45a888105e5c2b18b14c32b3409d93a1b0
