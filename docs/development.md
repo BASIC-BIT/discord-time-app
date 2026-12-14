@@ -1,0 +1,49 @@
+# Desktop development
+
+The Windows launcher starts the API with `tsx watch`, waits for `http://127.0.0.1:8858/health`, then starts Tauri with the matching `VITE_API_BASE_URL` and `VITE_API_KEY`. The app uses React, TypeScript and Vite for the overlay, Rust and Tauri for native controls, a Node API for parsing and SQLite for local usage statistics.
+
+## Hosted parsing
+
+Basic parsing and the calendar work without hosted credentials. To test the smart fallback, configure the [Convex relay](temporal-fallback-relay-design.md) and set `VITE_CONVEX_URL`, `VITE_CLERK_ISSUER` and `VITE_CLERK_OAUTH_CLIENT_ID` in an ignored `.env.local` at the repository root. The development and installed apps use the same relay. Keep provider keys out of the frontend.
+
+To exercise RunPod from the development API, set the endpoint URL, model and key in `api/.env` along with the shipped routing settings.
+
+```dotenv
+TEMPORAL_FEATURE_PLAN_IR=true
+TEMPORAL_PLAN_IR_ENDPOINT_API=chat
+TEMPORAL_PLAN_IR_ENDPOINT_HOSTED=true
+TEMPORAL_PLAN_IR_ENDPOINT_WARMUP=true
+TEMPORAL_PLAN_IR_ENDPOINT_PROMPT_FORMAT=chat
+TEMPORAL_PLAN_IR_ENDPOINT_TIMEOUT_MS=15000
+```
+
+Use the [evaluation scripts](temporal-evals.md) for provider experiments.
+
+## Build and test
+
+- `npm test` runs the routing, manual picker, relay, release configuration and API tests.
+- `npm run reload:api` rebuilds and restarts the supervised parser for a local release executable.
+- `npm run tauri:build` builds the desktop app.
+- `npm run test:desktop -- --suite all` runs the [Linux desktop suite](linux-desktop-testing.md) in a supported environment.
+
+The [Windows checklist](manual-picker-windows-smoke.md) covers installed MSI behavior. Follow [the repository guidance](../AGENTS.md) for Windows-specific changes and releases.
+
+## Timestamp formats
+
+The desktop app previews the seven formats below. The website also supports `s` and `S` for compact date and time.
+
+| Code | Display |
+| --- | --- |
+| `d` | Short date |
+| `D` | Long date |
+| `t` | Time |
+| `T` | Time with seconds |
+| `f` | Date and time |
+| `F` | Date and time with weekday |
+| `R` | Relative time |
+
+## Desktop icon
+
+Edit [public/hammer.svg](../public/hammer.svg). The web view and README use this file directly. The executable and tray use [icon.ico](../src-tauri/icons/icon.ico).
+
+Run `npm run tauri -- icon public/hammer.svg --output src-tauri/target/icon-preview` to build the icon set. Copy the matching files into [src-tauri/icons](../src-tauri/icons/). Keep the other platforms' extra output in the target directory. Check the new icon in an installed MSI, including the small tray size.
