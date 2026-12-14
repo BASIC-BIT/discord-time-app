@@ -86,7 +86,7 @@ test('no silent partial match, clipping, untrusted or malformed results', () => 
     '2026-02-29', '2026-04-31 14:00', '25:10', '5:76pm', '13pm', '5pm UTC+29', 'A'.repeat(1025)]) {
     assert.notEqual(parse(input).status, 'resolved', input);
   }
-  assert.equal(parse('easter').status, 'cloud');
+  assert.equal(parse('the day after Easter at noon').status, 'cloud');
   assert.equal(parse('  ').status, 'empty');
   for (const value of [null, {}, { status: 'resolved', epoch: 1 },
     { status: 'resolved', epoch: 1, validation: { passed: false } },
@@ -127,5 +127,32 @@ test('no text is sent if guest access is off, storage is unavailable or a reques
     assert.equal(mock.mock.callCount(), 2);
   } finally {
     delete globalThis.localStorage;
+  }
+});
+
+test('calendar lookups use the full name, region, date, and next local noon', () => {
+  assert.deepEqual(parse('easter'), { status: 'resolved', code: 'D', epoch: 1806249600, region: 'US' });
+  assert.equal(when('Easter Sunday'), when('easter'));
+  assert.equal(when('easter 2028'), '2028-04-16T16:00:00.000Z');
+  assert.equal(when('Halloween'), '2027-10-31T16:00:00.000Z');
+  assert.equal(when('Christmas Day'), '2026-12-25T17:00:00.000Z');
+  assert.equal(when('New Year’s Eve'), '2026-12-31T17:00:00.000Z');
+  assert.equal(when("Mother's Day"), '2027-05-09T16:00:00.000Z');
+  assert.equal(when('Thanksgiving Day'), '2027-11-25T17:00:00.000Z');
+  const greece = parseLocal('Easter Sunday', now, 'Europe/Athens');
+  assert.equal(new Date(greece.epoch * 1000).toISOString(), '2027-05-02T09:00:00.000Z');
+  const britain = parseLocal('Easter Monday', now, 'Europe/London');
+  assert.equal(new Date(britain.epoch * 1000).toISOString(), '2027-03-29T11:00:00.000Z');
+  const before = new Date('2027-03-28T15:59:59Z');
+  const after = new Date('2027-03-28T16:00:00Z');
+  assert.equal(parseLocal('easter', before, zone).epoch, 1806249600);
+  assert.equal(parseLocal('easter', after, zone).epoch, parse('easter 2028').epoch);
+});
+
+test('missing regions, unsupported years and extra words never borrow a holiday date', () => {
+  assert.equal(parseLocal('easter', now, 'UTC').status, 'cloud');
+  assert.equal(parseLocal('easter', new Date('2031-12-01T12:00:00Z'), zone).status, 'cloud');
+  for (const input of ['easter 2099', 'easter 2023', 'easter egg', 'easte', 'christmas eve or christmas day', 'easter at 3pm', 'orthodox', 'constructor', '__proto__']) {
+    assert.equal(parse(input).status, 'cloud', input);
   }
 });

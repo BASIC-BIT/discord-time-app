@@ -44,6 +44,10 @@ function zoneName(value) {
 }
 
 function previewDetails(value, conversion) {
+  if (current.region) {
+    const calendar = new Intl.DisplayNames(['en'], { type: 'region' }).of(current.region) + ' calendar';
+    return calendar + ' · ' + (conversion || label(current.epoch, 't'));
+  }
   if (value !== 'R') return conversion;
   const fixed = format(current, 'f');
   return conversion ? fixed + ' · ' + conversion : fixed;

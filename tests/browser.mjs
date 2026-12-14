@@ -108,6 +108,15 @@ async function exercise(engine) {
     await page.locator('#use-text').click();
 
     await input.fill('easter');
+    await ready('resolved');
+    assert.equal(await code.inputValue(), '<t:1806249600:D>');
+    assert.match(await page.locator('#zone-info').innerText(), /United States calendar/);
+    await input.fill('');
+    await input.fill('easter');
+    assert.equal(await code.inputValue(), '<t:1806249600:D>');
+    assert.equal(calls.length, 0);
+
+    await input.fill('the Sunday after March 25, 2027');
     await ready('cloud');
     await input.blur();
     await page.keyboard.press('Enter');
@@ -117,7 +126,7 @@ async function exercise(engine) {
     await ready('resolved');
     assert.equal(await code.inputValue(), '<t:1806249600:D>');
     assert.equal(calls.length, 2);
-    assert.equal(calls[1].args.text, 'easter');
+    assert.equal(calls[1].args.text, 'the Sunday after March 25, 2027');
     assert.match(calls[1].args.installId, /^[0-9a-f-]{36}$/);
     assert.equal(calls[0].args.text, undefined);
 
@@ -172,11 +181,20 @@ async function exercise(engine) {
     }
     await page.locator('.how-link').click();
     assert.equal(new URL(page.url()).hash, '#how-it-works');
-    await page.getByRole('link', { name: 'Privacy policy', exact: true }).click();
+    // Wait for the fragment scroll and lazy image before navigating away.
+    await page.waitForFunction(() => document.getElementById('how-it-works').getBoundingClientRect().top < innerHeight);
+    await page.locator('figure img').evaluate(image => image.decode());
+    const policy = page.getByRole('link', { name: 'Privacy policy', exact: true });
+    await policy.scrollIntoViewIfNeeded();
+    await policy.click();
+    await page.waitForURL(origin + '/privacy.html');
     await page.locator('#browser').waitFor();
     await page.getByRole('link', { name: 'Terms of service' }).click();
     await page.getByRole('link', { name: 'Make a timestamp' }).click();
     await ready('resolved');
+    await page.getByRole('link', { name: 'Calendar credits', exact: true }).click();
+    await page.waitForURL(origin + '/lib/holiday-license.txt');
+    assert.match(await page.locator('body').innerText(), /CC BY-SA 3\.0/);
     assert.deepEqual(errors, []);
     console.log(engine.name() + ' passed · keyboard, clipboard, time zones, DST, fallback, privacy, mobile, links');
   } finally {
