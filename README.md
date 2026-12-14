@@ -8,7 +8,7 @@ Type `5pm`, press **Enter**, and paste the timestamp into Discord. Everyone sees
 
 ## Windows shortcut
 
-Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>H</kbd> from any app. Type a time like `Friday at 8pm Pacific` or `in 30 minutes`.
+Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>H</kbd> to open HammerOverlay. Type a time like `Friday at 8pm Pacific` or `in 30 minutes`.
 
 - Use <kbd>↑</kbd> or <kbd>↓</kbd> to choose a format.
 - Press <kbd>Enter</kbd> to copy, then <kbd>Ctrl</kbd> + <kbd>V</kbd> to paste in Discord.
