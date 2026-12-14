@@ -12,21 +12,28 @@
   <main>
     <h1>Privacy policy</h1>
     <p class="effective">Effective December 14, 2026</p>
-    <p>BASIC BIT LLC operates HammerOverlay. This policy covers the Windows app, the website, and the hosted parsing service.</p>
+    <p>BASIC BIT LLC operates the HammerOverlay website, Windows app and parsing service.</p>
     <h2 id="browser">Browser generator</h2>
-    <p>The website converts simple times and calendar selections in your browser. Typing alone does not send your expression to a server. If the browser cannot interpret your text, you can choose Parse time or press Enter when that option is shown. This sends the text, your device’s time zone, the current time, a request ID and a random browser ID to Convex. Convex passes the expression, time zone and reference time to OpenAI for smart parsing.</p>
-    <p>The site saves the random ID in this browser’s local storage to apply guest limits. You can remove it by clearing site data. If you block storage, you can still use local conversion and the calendar. The site does not read your clipboard or send messages to Discord. Copy timestamp writes the timestamp code to your clipboard.</p>
-    <h2>Windows sign-in</h2>
-    <p>If you use Google sign-in, Google provides basic account information to Clerk, our authentication provider. This can include your Google account identifier, email address, name, and profile image. Clerk uses it to create or identify your account and manage your session. HammerOverlay uses the resulting account identifier to authorize hosted parsing and apply usage limits.</p>
-    <h2>Windows parsing</h2>
-    <p>The app does basic parsing and formatting on your device. When the app uses the hosted model on RunPod, it sends the expression, time zone, and reference time to RunPod. If parsing on your device or with RunPod cannot resolve it, smart fallback can send those same details to Convex, which passes them to OpenAI for interpretation. A single expression may therefore be processed by both services. Smart fallback can work while you are signed in or signed out. Avoid entering private information in a time expression.</p>
-    <p>Starting in version 0.1.12, smart fallback can run automatically while you are signed out if cloud AI fallback is enabled in Settings. The setting is on for new installs. Updating keeps your saved setting. Version 0.1.11 asks for one-time approval before its first signed-out fallback. The app saves a randomly generated install identifier on your device and sends it to Convex to enforce guest usage limits. If you are signed in and reach your individual account limit, the app can send the same install identifier to Convex with your signed-in request to try the guest allowance.</p>
+    <p>Your browser handles simple times and calendar picks. Cloud parsing is on by default. If the browser can't interpret your text, it sends it to Convex after you pause typing. This can include unfinished text. Avoid typing private information.</p>
+    <p>Convex receives the text, time zone, current time, request ID and a random browser ID. It passes the text, time zone and current time to OpenAI.</p>
+    <p>Uncheck Cloud parsing before typing to keep your text on this device. This stops new requests. A request already sent can still finish.</p>
+    <p>We store your preference and a random ID for guest limits in this browser's local storage. Clearing site data resets both. Local parsing and the calendar still work if storage is blocked.</p>
+    <p>Copy timestamp writes the code to your clipboard. The site never reads your clipboard or posts to Discord.</p>
+    <h2>Windows app</h2>
+    <p>The app parses simple times and formats timestamps on your device. It can also send your text, time zone and reference time to RunPod. If the app needs help, it can send those details to Convex, which passes them to OpenAI. RunPod and OpenAI can both process the same text.</p>
+    <p>In Settings, turn off "Use cloud AI fallback" to stop sending text to Convex and OpenAI. RunPod can still receive it. To disable RunPod too, uncheck "Enable SLM parsing" and save your settings.</p>
+    <p>New Windows installs enable both the hosted model and cloud fallback. Updates keep your fallback setting. Since version 0.1.12, fallback can run automatically even when you're signed out. Version 0.1.11 asks once before the first signed-out request.</p>
+    <p>The app stores a random installation ID and sends it to Convex for guest limits. If you reach your account limit, the app can include this ID in a signed-in request to use your guest allowance.</p>
+    <h2>Optional sign-in</h2>
+    <p>If you sign in with Google on Windows, Google shares account details with Clerk. These can include your Google ID, email, name and profile picture. Clerk manages your account and session. HammerOverlay uses your account ID to authorize requests and apply limits.</p>
+    <p>Sign out in the app or manage HammerOverlay's access in your Google Account.</p>
     <h2>Usage records</h2>
-    <p>Guest requests from the website and Windows app use the same limits and retention rules. For signed-in smart fallback requests, Convex stores an account identifier, aggregate usage, and request metrics such as input length, token counts, status, and timing. The Convex usage table stores metrics without the expression text. A daily job removes signed-in per-request usage records older than 30 days. Guest quota records for a browser or installation become eligible for removal after two days of inactivity and are cleared by a scheduled cleanup. Convex also keeps aggregate guest request counts and logs operational metrics such as timing, outcome, and token counts. Those guest metrics do not include expression text, account identifiers, or install identifiers. The signed-in usage retention period applies to the Convex usage table. It does not describe the model providers' separate data handling. The desktop app also keeps local usage statistics.</p>
-    <h2>Website and service providers</h2>
-    <p>GitHub hosts the website and release downloads. Cloudflare handles DNS. These providers, and the sign-in and parsing providers above, process information needed to operate and secure their services.</p>
-    <h2>Your choices</h2>
-    <p>You can use basic parsing and the calendar without signing in. To keep an expression in the browser, use the calendar or local conversion and avoid submitting it for smart parsing. In the Windows app, you can turn off cloud AI fallback in Settings at any time. That setting stops future smart fallback requests to Convex and OpenAI. Parsing with the configured RunPod model can continue. Sign out in the app to end its local session, or manage HammerOverlay’s access in your Google Account. For privacy questions or to request deletion of your hosted account data, contact <a href="mailto:basic@basicbit.net">basic@basicbit.net</a>.</p>
+    <p>Convex applies the same guest limits and retention rules to the site and Windows app. A scheduled cleanup removes guest quota records after at least two days of inactivity. Convex also keeps aggregate guest counts and logs timing, request status and token counts. These metrics exclude your text, account ID, browser ID and installation ID.</p>
+    <p>For signed-in requests, Convex stores your account ID, usage totals, input length, token counts, status and timing. The usage table excludes your text. Each day, we delete individual request records older than 30 days from the usage table. Model providers have their own retention policies.</p>
+    <p>The Windows app also stores usage statistics on your device.</p>
+    <h2>Hosting and contact</h2>
+    <p>GitHub hosts the site and downloads. Cloudflare handles DNS. These providers and the services above process information to run and secure their services.</p>
+    <p>For privacy questions or to request deletion of your hosted account data, email <a href="mailto:basic@basicbit.net">basic@basicbit.net</a>.</p>
   </main>
   <footer>
     <nav aria-label="Site links">

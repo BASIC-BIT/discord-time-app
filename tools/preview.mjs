@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 
 const types = { html: 'text/html;charset=utf-8', js: 'text/javascript', css: 'text/css',
-  webp: 'image/webp', woff2: 'font/woff2', png: 'image/png', svg: 'image/svg+xml' };
+  woff2: 'font/woff2', png: 'image/png', svg: 'image/svg+xml' };
 
 export async function preview(port = 0) {
   const server = createServer(async (request, response) => {

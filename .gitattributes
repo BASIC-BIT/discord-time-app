@@ -1,6 +1,5 @@
 * text=auto eol=lf
 *.woff2 binary
 *.png binary
-*.webp binary
 lib/calendar.js linguist-generated=true
 lib/holiday-data.js linguist-generated=true

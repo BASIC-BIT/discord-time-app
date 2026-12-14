@@ -60,6 +60,14 @@ async function exercise(engine) {
     const ready = mode => page.locator('#generator[data-state="' + mode + '"]').waitFor();
     await ready('resolved');
     assert.equal(await code.inputValue(), '<t:1797379200:f>');
+    const faces = page.locator('.city time');
+    const preference = page.locator('#cloud');
+    assert.equal(await preference.isChecked(), true);
+    assert.deepEqual(await faces.locator('b').allTextContents().then(labels => labels.map(s => s.replace(/\s/g, ' '))), ['4:00 PM', '9:00 AM']);
+    assert.deepEqual(await faces.locator('span').allTextContents(), ['Tue, Dec 15', 'Wed, Dec 16']);
+    assert.equal(await page.locator('.city .hour').first().getAttribute('transform'), 'rotate(120 64 64)');
+    assert.equal(await page.locator('.city .hour').last().getAttribute('transform'), 'rotate(270 64 64)');
+    assert.equal(await page.locator('#result img, #result .author').count(), 0);
     await page.keyboard.type('5pm');
     assert.equal(await input.inputValue(), '5pm');
     assert.equal(await code.inputValue(), '<t:1797285600:f>');
@@ -116,24 +124,62 @@ async function exercise(engine) {
     assert.equal(await code.inputValue(), '<t:1806249600:D>');
     assert.equal(calls.length, 0);
 
+    // End the pause with edits, a clear, and a calendar switch. No partial
+    // expression from those edits should reach the relay.
+    await input.fill('the Sunday');
+    await input.fill('the Sunday after');
+    await input.fill('');
+    await input.fill('unfinished');
+    await page.locator('#calendar').click();
+    await ready('resolved');
+    await page.locator('#use-text').click();
+    await input.fill('5pm');
+    // Firefox's fill() commits its own IME session. Send a composition
+    // update explicitly so it stays unfinished across the pause.
+    await input.evaluate(el => {
+      el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      el.value = 'in composition';
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+    });
+    await page.waitForTimeout(750); // longer than the cloud debounce
+    assert.equal(calls.length, 0);
+    await input.evaluate(el => {
+      el.value = '5pm';
+      el.dispatchEvent(new CompositionEvent('compositionend', { data: '5pm', bubbles: true }));
+    });
+    await ready('resolved');
+    assert.equal(await page.evaluate(() => localStorage.length), 0);
+    await preference.uncheck();
+    await input.fill('a local draft');
+    await ready('invalid');
+    await page.reload();
+    await ready('resolved');
+    assert.equal(await preference.isChecked(), false);
+    await input.fill('a local draft');
+    await page.waitForTimeout(750);
+    assert.equal(calls.length, 0);
+    await input.fill('');
+    await preference.check();
+
+    // No button, submission or focus change is required for cloud parsing.
     await input.fill('the Sunday after March 25, 2027');
     await ready('cloud');
-    await input.blur();
-    await page.keyboard.press('Enter');
+    assert.equal(await faces.first().isVisible(), false);
+    assert.equal(await page.locator('#retry').isVisible(), false);
+    assert.equal(await code.inputValue(), '');
     assert.equal(calls.length, 0);
-    assert.equal(await page.evaluate(() => localStorage.length), 0);
-    await input.press('Enter');
-    await ready('resolved');
+    await input.blur();
+    await ready('resolved'); // automatic after the pause
+    assert.equal(await input.evaluate(el => document.activeElement === el), false);
     assert.equal(await code.inputValue(), '<t:1806249600:D>');
     assert.equal(calls.length, 2);
     assert.equal(calls[1].args.text, 'the Sunday after March 25, 2027');
     assert.match(calls[1].args.installId, /^[0-9a-f-]{36}$/);
     assert.equal(calls[0].args.text, undefined);
 
-    await input.fill('a complex time');
     held = new Promise(resolve => { release = resolve; });
     const request = page.waitForRequest(r => r.url().endsWith('/api/action') && r.method() === 'POST');
-    await page.locator('#parse').click();
+    await input.fill('a complex time');
     await request;
     await ready('pending');
     await input.press('Enter');
@@ -148,6 +194,7 @@ async function exercise(engine) {
     response = { status: 'success', value: { status: 'resolved', epoch: 0, validation: { passed: false } } };
     await input.fill('unverified');
     await input.press('Enter');
+    assert.equal(await state(), 'cloud', 'Enter must not send a draft early');
     await ready('invalid');
     assert.equal(await code.inputValue(), '');
     assert.equal(await copy.isVisible(), false);
@@ -156,10 +203,13 @@ async function exercise(engine) {
     await input.fill('last week');
     await input.press('Enter');
     await page.getByText(/took too long/).waitFor();
-    assert.equal(await page.locator('#parse').isVisible(), true);
+    assert.equal(await page.locator('#retry').isVisible(), true);
+    const attempted = calls.length;
+    await page.waitForTimeout(750);
+    assert.equal(calls.length, attempted, 'a timeout cannot cause an automatic retry');
     assert.equal(await code.inputValue(), '');
     response = { status: 'error', errorData: { code: 'rate_limited' } };
-    await page.locator('#parse').click();
+    await page.locator('#retry').click();
     await ready('invalid');
     assert.match(await page.locator('#status').innerText(), /limit/);
     await input.fill('5pm');
@@ -171,6 +221,8 @@ async function exercise(engine) {
       await page.evaluate(() => window.scrollTo(0, 0));
       const top = (await input.boundingBox()).y;
       assert.ok(top > 0, 'Input is offscreen before typing at ' + width);
+      await input.fill('5pm x');
+      assert.ok(Math.abs((await input.boundingBox()).y - top) < 1, 'Input moved when waiting at ' + width);
       await input.fill('Friday at 8pm Pacific');
       assert.ok(Math.abs((await input.boundingBox()).y - top) < 1, 'Input moved at ' + width);
       await input.fill('5pm');
@@ -196,7 +248,7 @@ async function exercise(engine) {
     await page.waitForURL(origin + '/lib/holiday-license.txt');
     assert.match(await page.locator('body').innerText(), /CC BY-SA 3\.0/);
     assert.deepEqual(errors, []);
-    console.log(engine.name() + ' passed · keyboard, clipboard, time zones, DST, fallback, privacy, mobile, links');
+    console.log(engine.name() + ' passed · keyboard, clipboard, clocks, DST, automatic parsing, privacy, mobile, links');
   } finally {
     await browser.close();
   }

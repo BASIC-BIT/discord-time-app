@@ -11,7 +11,11 @@ const select = byId('format');
 const code = byId('code');
 const message = byId('status');
 const choices = byId('choices');
-const parse = byId('parse');
+const retry = byId('retry');
+const cloud = byId('cloud');
+const cloudPreference = 'hammeroverlay-cloud-parsing';
+let delay;
+let composing = false;
 const copy = byId('copy');
 const keys = Object.keys(formats);
 let current;
@@ -20,12 +24,39 @@ let reset;
 let revision = 0;
 
 function updateClock() {
-  const now = new Date();
-  byId('sent').textContent = 'Today at ' + label(Math.floor(now.getTime() / 1000), 't');
   if (current?.status === 'resolved') {
     const relative = format(current, 'R');
     select.options[keys.indexOf('R')].text = formats.R + ' · ' + relative;
     if (select.value === 'R') byId('preview').textContent = relative;
+  }
+}
+
+// Both clocks represent the chosen instant, using the offset on that date.
+const clocks = Array.from(document.querySelectorAll('.city'), element => {
+  const timeZone = element.dataset.zone;
+  const locale = navigator.language;
+  return {
+    element,
+    day: new Intl.DateTimeFormat(locale, { timeZone, weekday: 'short', month: 'short', day: 'numeric' }),
+    time: new Intl.DateTimeFormat(locale, { timeZone, hour: 'numeric', minute: '2-digit' }),
+    dial: new Intl.DateTimeFormat('en', { timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' })
+  };
+});
+
+function displayClocks(result) {
+  for (const { element, day, time, dial } of clocks) {
+    element.hidden = result.status !== 'resolved' || result.end != null;
+    if (element.hidden) continue;
+    const instant = new Date(result.epoch * 1000);
+    const parts = Object.fromEntries(dial.formatToParts(instant).map(p => [p.type, p.value]));
+    const minute = Number(parts.minute);
+    const hour = Number(parts.hour) % 12;
+    element.querySelector('.hour').setAttribute('transform', 'rotate(' + (hour * 30 + minute / 2) + ' 64 64)');
+    element.querySelector('.minute').setAttribute('transform', 'rotate(' + minute * 6 + ' 64 64)');
+    const stamp = element.querySelector('time');
+    stamp.dateTime = instant.toISOString();
+    stamp.querySelector('b').textContent = time.format(instant);
+    stamp.querySelector('span').textContent = day.format(instant);
   }
 }
 
@@ -67,21 +98,19 @@ function setFormat(value) {
   byId('zone-info').hidden = !byId('zone-info').textContent;
   byId('description').textContent = full;
   code.title = code.value;
-
 }
 
 function show(next) {
   clearCopy();
   current = next;
   const resolved = current.status === 'resolved';
-  const cloud = current.status === 'cloud';
-  const busy = current.status === 'pending';
+  displayClocks(current);
+  const busy = current.status === 'pending' || (current.status === 'cloud' && !current.message);
   form.dataset.state = current.status;
   byId('result').hidden = !resolved;
   byId('notice').hidden = resolved;
   byId('notice').setAttribute('aria-busy', String(busy));
-  parse.hidden = !cloud;
-  byId('cloud-note').hidden = !cloud;
+  retry.hidden = current.status !== 'cloud' || !current.message;
   copy.disabled = !resolved;
   choices.replaceChildren();
   message.textContent = '';
@@ -95,9 +124,7 @@ function show(next) {
     return;
   }
 
-  message.textContent = current.message || (cloud
-    ? 'Try smart parsing or choose a date on the calendar.'
-    : 'Type a time or choose a date on the calendar.');
+  message.textContent = current.message || (busy ? 'Checking the time…' : 'Type a time or use the calendar.');
   for (const item of current.items ?? []) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -112,13 +139,21 @@ function show(next) {
 }
 
 function cancel() {
+  clearTimeout(delay);
   pending?.abort();
   pending = null;
 }
 
 function updateText() {
   cancel();
-  show(parseLocal(input.value));
+  const result = parseLocal(input.value);
+  if (result.status !== 'cloud') return show(result);
+  if (composing || !/[\p{L}\p{N}]/u.test(input.value)) return show({ status: 'empty' });
+  if (!cloud.checked) return show({ status: 'invalid', message: 'Try a simpler time or use the calendar.' });
+  show(result);
+  // Only queue on an edit. A timeout or an unavailable service must never
+  // start an automatic retry loop or consume the next guest allowance.
+  delay = setTimeout(resolveCloud, 600);
 }
 
 function updateCalendar() {
@@ -127,15 +162,13 @@ function updateCalendar() {
 }
 
 async function resolveCloud() {
-  if (pending || current.status !== 'cloud') return;
+  clearTimeout(delay);
+  if (pending || current.status !== 'cloud' || !cloud.checked || composing || !picker.hidden) return;
   const request = new AbortController();
   pending = request;
-  show({ status: 'pending', message: 'Checking that time… This can take a few seconds.' });
-  input.focus({ preventScroll: true });
+  show({ status: 'pending', message: 'Checking the time…' });
   const slow = setTimeout(() => {
-    if (request === pending) {
-      message.textContent = 'Still checking. You can edit the time or open the calendar while you wait.';
-    }
+    if (request === pending) message.textContent = 'Still checking… You can keep typing.';
   }, 4500);
   const result = await parseHosted(input.value, request.signal).finally(() => clearTimeout(slow));
   if (request !== pending) return;
@@ -153,7 +186,7 @@ async function copyResult() {
     copy.classList.add('copied');
     byId('copy-label').textContent = 'Copied!';
     byId('copy-icon').setAttribute('href', '#tick');
-    byId('copy-status').textContent = 'Timestamp copied. Paste it into Discord.';
+    byId('copy-status').textContent = 'Timestamp copied.';
     clearTimeout(reset);
     reset = setTimeout(clearCopy, 2000);
   } catch {
@@ -161,13 +194,12 @@ async function copyResult() {
     code.focus();
     code.select();
     byId('copy-status').className = 'copy-help';
-    byId('copy-status').textContent = 'Copy the selected code using your device’s Copy command.';
+    byId('copy-status').textContent = 'Copy the selected code manually.';
   }
 }
 
 function submit() {
   if (current.status === 'resolved') void copyResult();
-  else if (current.status === 'cloud') void resolveCloud();
   else if (current.status === 'choose') choices.firstElementChild?.focus();
 }
 
@@ -175,12 +207,38 @@ form.addEventListener('submit', event => {
   event.preventDefault();
   submit();
 });
-parse.addEventListener('click', resolveCloud);
+retry.addEventListener('click', () => {
+  input.focus({ preventScroll: true });
+  void resolveCloud();
+});
+try { cloud.checked = localStorage.getItem(cloudPreference) !== 'off'; }
+catch { cloud.checked = false; }
+cloud.addEventListener('change', () => {
+  try { localStorage.setItem(cloudPreference, cloud.checked ? 'on' : 'off'); }
+  catch { cloud.checked = false; }
+  if (picker.hidden && current.status !== 'resolved') updateText();
+});
 select.addEventListener('change', () => setFormat(select.value));
 code.addEventListener('click', () => code.select());
+window.addEventListener('storage', event => {
+  if (event.key !== cloudPreference && event.key !== null) return;
+  // Never submit a draft just because a different tab turned parsing on.
+  if (event.newValue === 'off') {
+    cloud.checked = false;
+    if (picker.hidden && current.status !== 'resolved') updateText();
+  }
+});
+input.addEventListener('compositionstart', () => {
+  composing = true;
+  cancel();
+});
+input.addEventListener('compositionend', () => {
+  composing = false;
+  updateText();
+});
 input.addEventListener('input', updateText);
 input.addEventListener('keydown', event => {
-  if (event.isComposing) return;
+  if (composing || event.isComposing) return;
   if (event.key === 'Enter') {
     event.preventDefault();
     if (!event.repeat) submit();
