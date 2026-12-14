@@ -46,7 +46,7 @@ The desktop app previews the seven formats below. The website also supports `s` 
 
 Edit [public/hammer.svg](../public/hammer.svg). The web view and README use this file directly. The executable and tray use [icon.ico](../src-tauri/icons/icon.ico).
 
-Run `npm run tauri -- icon public/hammer.svg --output src-tauri/target/icon-preview` to build the icon set. Copy the matching files into [src-tauri/icons](../src-tauri/icons/). Keep the other platforms' extra output in the target directory. Run `npm run test:release-config` to check the bundle and tray paths and all six Windows icon sizes.
+Run `npm run tauri -- icon public/hammer.svg --output src-tauri/target/icon-preview` to build the icon set. Copy the matching files into [src-tauri/icons](../src-tauri/icons/). Keep the other platforms' extra output in the target directory. Run `npm run test:release-config` to check the bundled PNG sizes, the ICNS file length, and the Windows bundle and tray paths. The test also checks all six Windows sizes and the SHA-256 of the verified icon. An intentional artwork change will fail the hash check until you verify the new MSI.
 
 ### Check the installed Windows icon
 
@@ -80,3 +80,5 @@ Install the **HammerOverlay Icon Check** MSI from `src-tauri/target/release/bund
 ```
 
 Launch **HammerOverlay Icon Check** from the Start menu. Check the installed executable, shortcuts and small tray icon. Quit and uninstall only the test app when done.
+
+After checking the new artwork in Windows, run `(Get-FileHash src-tauri/icons/icon.ico -Algorithm SHA256).Hash.ToLowerInvariant()` in PowerShell. Update `verifiedIconSha256` in [the icon test](../scripts/check-desktop-icon.test.mjs) with that value, then rerun `npm run test:release-config`.
