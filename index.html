@@ -17,8 +17,8 @@
   <meta property="og:image" content="https://hammeroverlay.basicbit.net/assets/web-preview.png">
   <meta property="og:image:alt" content="HammerOverlay showing the same time in Los Angeles and Tokyo">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="/home.css?v=2">
-  <script type="module" src="/app.js?v=2"></script>
+  <link rel="stylesheet" href="/home.css?v=3">
+  <script type="module" src="/app.js?v=3"></script>
 </head>
 <body>
   <svg aria-hidden="true" class="sprite" xmlns="http://www.w3.org/2000/svg">
@@ -60,7 +60,7 @@
             <div id="text-entry">
               <div class="expression">
                 <svg aria-hidden="true"><use href="#clock"/></svg>
-                <input id="when" type="text" value="Tomorrow at 7pm" placeholder="Try 5pm or tomorrow at noon" aria-label="Time to share" aria-describedby="keyboard cloud-details" maxlength="1024" spellcheck="false" autocapitalize="off" enterkeyhint="done" disabled>
+                <input id="when" type="text" placeholder="Tomorrow at 7pm" aria-label="Time to share" aria-describedby="keyboard cloud-details" maxlength="1024" spellcheck="false" autocapitalize="off" enterkeyhint="done">
                 <button id="calendar" type="button" aria-label="Choose date and time" title="Choose date and time" aria-expanded="false" aria-controls="manual">
                   <svg aria-hidden="true"><use href="#date-icon"/></svg>
                 </button>
@@ -83,6 +83,7 @@
               </div>
               <p id="local-zone"></p>
             </div>
+            <p id="now" hidden><span id="now-zone"></span><time id="now-time"></time></p>
             <div id="result" hidden>
               <div class="preview-heading">
                 <h2><svg aria-hidden="true"><use href="#discord"/></svg>Preview</h2>
@@ -98,7 +99,7 @@
               </div>
               <div class="output">
                 <input id="code" aria-label="Discord timestamp code" readonly spellcheck="false">
-                <button id="copy" type="submit" class="primary">
+                <button id="copy" type="submit" class="primary" disabled>
                   <svg aria-hidden="true"><use id="copy-icon" href="#duplicate"/></svg><span id="copy-label">Copy timestamp</span><svg class="return" aria-hidden="true"><use href="#enter"/></svg>
                 </button>
               </div>
@@ -144,7 +145,7 @@
         </a>
       </section>
     </div>
-    <section class="desktop width" id="how-it-works" aria-labelledby="desktop-title">
+    <section class="desktop width" id="how-it-works" tabindex="-1" aria-labelledby="desktop-title">
       <div class="instructions">
         <p class="kicker"><svg aria-hidden="true"><use href="#windows"/></svg>Windows app</p>
         <h2 id="desktop-title">Use the shortcut</h2>

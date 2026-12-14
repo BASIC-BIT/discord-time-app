@@ -56,7 +56,7 @@ button, a, summary { -webkit-tap-highlight-color: transparent; }
   width: min(1290px, 100%);
   display: grid; grid-template-columns: 1fr min(100%, 650px) 1fr; align-items: center;
 }
-#generator { grid-area: 1 / 2; }
+#generator { grid-area: 1 / 2; align-self: start; }
 .city {
   grid-area: 1 / 1; position: relative; color: #ffbd82;
   display: grid; justify-items: center; gap: 20px;
@@ -118,7 +118,7 @@ h1 { font-size: clamp(3.1rem, 5vw, 4.5rem); text-wrap: balance; }
 .expression:focus-within { border-color: #b799ff; box-shadow: 0 0 0 3px #af91ff21; }
 .expression > svg { color: #b49dfc; width: 23px; height: 23px; }
 #when { font-size: 1.22rem; font-weight: 520; line-height: 1.4; min-width: 0; flex: 1; height: 44px; caret-color: var(--focus); outline: none; letter-spacing: -.012em; }
-#when::placeholder { font-size: 1rem; color: #aaaac1; }
+#when::placeholder { font-weight: 400; color: #969ab8; opacity: 1; }
 #calendar {
   border-radius: 9px; display: grid; place-items: center; border: 1px solid #b5b6e023;
   width: 42px; height: 40px; flex-shrink: 0; color: #d0cfed; background: #22243f;
@@ -129,7 +129,9 @@ h1 { font-size: clamp(3.1rem, 5vw, 4.5rem); text-wrap: balance; }
 .examples .privacy { font-size: inherit; margin-left: 7px; text-decoration: underline; text-underline-offset: 3px; }
 .examples button, .quiet { background: #a8a3ef10; border: 1px solid #b9b3ff24; color: #d7d6f0; border-radius: 8px; font-size: inherit; padding: 5px 11px; line-height: 1.45; }
 .examples button:hover, .quiet:hover, #calendar:hover { background: #373454; border-color: #b6a0fa78; color: white; }
-#result, #notice { border-top: 1px solid var(--line); padding-top: 17px; }
+#result, #notice, #now { border-top: 1px solid var(--line); padding-top: 17px; }
+#now { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--muted); font-size: .93rem; }
+#now-time { color: var(--paper); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .preview-heading { justify-content: space-between; gap: 12px; }
 .preview-heading h2 { font-size: .93rem; color: #c3c4dc; gap: 9px; font-weight: 600; }
 .preview-heading h2 svg { color: #aaa1fd; width: 21px; height: 21px; }
@@ -273,7 +275,7 @@ footer nav { margin-left: auto; gap: 25px; }
   .examples button:nth-child(2) { display: none; }
   .examples .privacy { font-size: .78rem; margin-left: 2px; }
   .auto { font-size: .78rem; gap: 5px; }
-  #result, #notice { padding-top: 13px; }
+  #result, #notice, #now { padding-top: 13px; }
   #notice { min-height: 195px; }
   .preview-heading h2 { font-size: .83rem; gap: 6px; }
   .preview-heading h2 svg { width: 18px; }

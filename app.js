@@ -24,6 +24,7 @@ let reset;
 let revision = 0;
 
 function updateClock() {
+  if (current?.status === 'empty') displayClocks(current);
   if (current?.status === 'resolved') {
     const relative = format(current, 'R');
     select.options[keys.indexOf('R')].text = formats.R + ' · ' + relative;
@@ -31,7 +32,8 @@ function updateClock() {
   }
 }
 
-// Both clocks represent the chosen instant, using the offset on that date.
+// With no input, show the current time in each city. Never create a timestamp
+// from the placeholder or from the live clocks.
 const clocks = Array.from(document.querySelectorAll('.city'), element => {
   const timeZone = element.dataset.zone;
   const locale = navigator.language;
@@ -44,10 +46,17 @@ const clocks = Array.from(document.querySelectorAll('.city'), element => {
 });
 
 function displayClocks(result) {
+  const idle = result.status === 'empty';
+  const visible = idle || (result.status === 'resolved' && result.end == null);
+  byId('now').hidden = !idle;
+  for (const { element } of clocks) element.hidden = !visible;
+  if (!visible) return;
+  const instant = idle ? new Date() : new Date(result.epoch * 1000);
+  if (idle) {
+    byId('now-time').dateTime = instant.toISOString();
+    byId('now-time').textContent = label(instant.getTime() / 1000, 't');
+  }
   for (const { element, day, time, dial } of clocks) {
-    element.hidden = result.status !== 'resolved' || result.end != null;
-    if (element.hidden) continue;
-    const instant = new Date(result.epoch * 1000);
     const parts = Object.fromEntries(dial.formatToParts(instant).map(p => [p.type, p.value]));
     const minute = Number(parts.minute);
     const hour = Number(parts.hour) % 12;
@@ -108,7 +117,7 @@ function show(next) {
   const busy = current.status === 'pending' || (current.status === 'cloud' && !current.message);
   form.dataset.state = current.status;
   byId('result').hidden = !resolved;
-  byId('notice').hidden = resolved;
+  byId('notice').hidden = resolved || current.status === 'empty';
   byId('notice').setAttribute('aria-busy', String(busy));
   retry.hidden = current.status !== 'cloud' || !current.message;
   copy.disabled = !resolved;
@@ -124,7 +133,7 @@ function show(next) {
     return;
   }
 
-  message.textContent = current.message || (busy ? 'Checking the time…' : 'Type a time or use the calendar.');
+  message.textContent = current.message || (busy ? 'Checking the time…' : '');
   for (const item of current.items ?? []) {
     const button = document.createElement('button');
     button.type = 'button';
@@ -303,18 +312,16 @@ picker.addEventListener('keydown', event => {
 
 byId('local-zone').textContent = 'Your time zone · ' + zoneName(zone);
 byId('your-zone').textContent = ' (' + zoneName(zone) + ')';
-input.disabled = false;
+byId('now-zone').textContent = 'Now in ' + zoneName(zone);
 updateText();
-updateClock();
 setInterval(updateClock, 10000);
 
-// Keep the example ready to copy. Typing anywhere on the initial page replaces
-// it without opening the mobile keyboard or stealing focus from other controls.
-input.addEventListener('focus', () => {
-  if (input.defaultValue === input.value) requestAnimationFrame(() => {
-    if (input === document.activeElement && input.value === input.defaultValue) input.select();
-  });
-}, { once: true });
+// Reloads can restore a partial scroll. Focus the visible field without
+// overriding a section link or a control the visitor already picked.
+if ((!location.hash || location.hash === '#when') &&
+    document.activeElement === document.body && input.getBoundingClientRect().bottom > 0) {
+  input.focus({ preventScroll: true });
+}
 document.addEventListener('keydown', event => {
   if (event.target !== document.body || !picker.hidden || event.isComposing ||
     event.metaKey || event.ctrlKey || event.altKey || window.scrollY > form.offsetTop) return;
