@@ -1,0 +1,191 @@
+// Runs entirely against localhost. The guest account, clipboard and network
+// here are browser fixtures. Never consume the production allowance in CI.
+import assert from 'node:assert/strict';
+import { chromium, firefox, webkit } from 'playwright';
+import { preview } from '../tools/preview.mjs';
+
+const { server, origin } = await preview();
+const errors = [];
+
+async function exercise(engine) {
+  const browser = await engine.launch();
+  try {
+    const page = await browser.newPage({
+      timezoneId: 'America/Indiana/Indianapolis', locale: 'en-US',
+      viewport: { width: 1280, height: 760 }
+    });
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', e => errors.push(e.message));
+    await page.clock.setFixedTime(new Date('2026-12-14T19:00:00Z'));
+    await page.addInitScript(() => {
+      window.written = [];
+      Object.defineProperty(navigator, 'clipboard', {
+        value: { writeText: async text => {
+          if (window.denyCopy) throw Error('blocked');
+          window.written.push(text);
+        } }
+      });
+    });
+    let response = { status: 'success', value: {
+      status: 'resolved', epoch: 1806249600, validation: { passed: true }, suggestedFormatIndex: 1
+    } };
+    const calls = [];
+    let release;
+    let held;
+    await page.route('**/*', async route => {
+      const request = route.request();
+      if (request.url().startsWith(origin + '/')) return route.continue();
+      if (!request.url().startsWith('https://small-fly-637.convex.cloud/api/')) {
+        errors.push('unexpected request ' + request.url());
+        return route.abort();
+      }
+      const headers = { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Headers': 'content-type' };
+      if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+      const payload = request.postDataJSON();
+      calls.push(payload);
+      if (payload.path === 'limits:guestFallbackEnabled') {
+        return route.fulfill({ headers, json: { status: 'success', value: true } });
+      }
+      assert.equal(payload.path, 'temporal:parse');
+      if (held) await held;
+      return route.fulfill({ headers, json: response });
+    });
+
+    await page.goto(origin);
+    const input = page.locator('#when');
+    const code = page.locator('#code');
+    const copy = page.locator('#copy');
+    const selected = () => page.locator('#format').inputValue();
+    const state = () => page.locator('#generator').getAttribute('data-state');
+    const ready = mode => page.locator('#generator[data-state="' + mode + '"]').waitFor();
+    await ready('resolved');
+    assert.equal(await code.inputValue(), '<t:1797379200:f>');
+    await page.keyboard.type('5pm');
+    assert.equal(await input.inputValue(), '5pm');
+    assert.equal(await code.inputValue(), '<t:1797285600:f>');
+    await input.press('ArrowDown');
+    assert.equal(await selected(), 'R');
+    await input.press('Enter');
+    assert.equal(await page.evaluate(() => window.written.at(-1)), '<t:1797285600:R>');
+    assert.match(await copy.innerText(), /Copied/);
+    await input.press('Escape');
+    assert.equal(await state(), 'empty');
+    assert.equal(await code.inputValue(), '');
+    await page.getByRole('button', { name: 'In 30 minutes' }).click();
+    assert.equal(await code.inputValue(), '<t:1797276600:R>');
+    await page.locator('#format').selectOption('F');
+    await copy.click();
+    assert.equal(await page.evaluate(() => window.written.at(-1)), '<t:1797276600:F>');
+
+    await page.evaluate(() => { window.denyCopy = true; });
+    await copy.click();
+    assert.equal(await code.evaluate(el => el.selectionEnd - el.selectionStart), (await code.inputValue()).length);
+    assert.equal(await page.locator('.copy-help').isVisible(), true);
+    await page.evaluate(() => { window.denyCopy = false; });
+
+    await input.fill('5:30 UTC');
+    await ready('choose');
+    await input.press('Enter');
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Enter');
+    assert.equal(await code.inputValue(), '<t:1797269400:f>');
+    await input.fill('Friday at 8pm Pacific');
+    assert.equal(await code.inputValue(), '<t:1797652800:f>');
+    await input.fill('8pm IST');
+    assert.equal(await state(), 'choose');
+    await page.getByRole('button', { name: 'India Standard Time' }).click();
+    assert.equal(await code.inputValue(), '<t:1797345000:f>');
+
+    await page.locator('#calendar').click();
+    await page.locator('#day').fill('2027-03-14');
+    await page.locator('#hour').fill('02:30');
+    assert.equal(await state(), 'invalid');
+    assert.match(await page.locator('#status').innerText(), /clocks move forward/);
+    await page.locator('#day').fill('2027-11-07');
+    await page.locator('#hour').fill('01:30');
+    await page.getByRole('button', { name: 'UTC-05:00' }).click();
+    assert.equal(await code.inputValue(), '<t:1825569000:f>');
+    await page.locator('#use-text').click();
+
+    await input.fill('easter');
+    await ready('cloud');
+    await input.blur();
+    await page.keyboard.press('Enter');
+    assert.equal(calls.length, 0);
+    assert.equal(await page.evaluate(() => localStorage.length), 0);
+    await input.press('Enter');
+    await ready('resolved');
+    assert.equal(await code.inputValue(), '<t:1806249600:D>');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].args.text, 'easter');
+    assert.match(calls[1].args.installId, /^[0-9a-f-]{36}$/);
+    assert.equal(calls[0].args.text, undefined);
+
+    await input.fill('a complex time');
+    held = new Promise(resolve => { release = resolve; });
+    const request = page.waitForRequest(r => r.url().endsWith('/api/action') && r.method() === 'POST');
+    await page.locator('#parse').click();
+    await request;
+    await ready('pending');
+    await input.press('Enter');
+    await input.fill('5pm');
+    release();
+    held = null;
+    await ready('resolved');
+    await page.waitForLoadState('networkidle');
+    assert.equal(calls.length, 4);
+    assert.equal(calls[1].args.installId, calls[3].args.installId);
+    assert.equal(await code.inputValue(), '<t:1797285600:f>');
+    response = { status: 'success', value: { status: 'resolved', epoch: 0, validation: { passed: false } } };
+    await input.fill('unverified');
+    await input.press('Enter');
+    await ready('invalid');
+    assert.equal(await code.inputValue(), '');
+    assert.equal(await copy.isVisible(), false);
+
+    response = { status: 'error', errorData: { code: 'parse_timeout' } };
+    await input.fill('last week');
+    await input.press('Enter');
+    await page.getByText(/took too long/).waitFor();
+    assert.equal(await page.locator('#parse').isVisible(), true);
+    assert.equal(await code.inputValue(), '');
+    response = { status: 'error', errorData: { code: 'rate_limited' } };
+    await page.locator('#parse').click();
+    await ready('invalid');
+    assert.match(await page.locator('#status').innerText(), /limit/);
+    await input.fill('5pm');
+    assert.equal(await state(), 'resolved');
+    for (const width of [320, 390, 645, 768, 1024, 1280, 1600]) {
+      await page.setViewportSize({ width, height: 840 });
+      // A preceding picker action can leave the page scrolled after resizing.
+      // Start visible so that focus scrolling doesn't masquerade as a layout shift.
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const top = (await input.boundingBox()).y;
+      assert.ok(top > 0, 'Input is offscreen before typing at ' + width);
+      await input.fill('Friday at 8pm Pacific');
+      assert.ok(Math.abs((await input.boundingBox()).y - top) < 1, 'Input moved at ' + width);
+      await input.fill('5pm');
+      await page.locator('#format').selectOption('F');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, String(width));
+      const bounds = await copy.boundingBox();
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);
+    }
+    await page.locator('.how-link').click();
+    assert.equal(new URL(page.url()).hash, '#how-it-works');
+    await page.getByRole('link', { name: 'Privacy policy', exact: true }).click();
+    await page.locator('#browser').waitFor();
+    await page.getByRole('link', { name: 'Terms of service' }).click();
+    await page.getByRole('link', { name: 'Make a timestamp' }).click();
+    await ready('resolved');
+    assert.deepEqual(errors, []);
+    console.log(engine.name() + ' passed · keyboard, clipboard, time zones, DST, fallback, privacy, mobile, links');
+  } finally {
+    await browser.close();
+  }
+}
+
+try {
+  for (const engine of [chromium, firefox, webkit]) await exercise(engine);
+} finally {
+  server.close();
+}

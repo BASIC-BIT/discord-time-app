@@ -3,26 +3,169 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HammerOverlay</title>
-  <link rel="stylesheet" href="/site.css">
+  <meta name="theme-color" content="#070927">
+  <meta name="description" content="Type a time and copy a Discord timestamp that adjusts to every reader’s time zone. Try HammerOverlay in your browser or press Ctrl + Shift + H on Windows.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://small-fly-637.convex.cloud https://api.github.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <title>HammerOverlay | Discord timestamp generator for web and Windows</title>
+  <link rel="canonical" href="https://hammeroverlay.basicbit.net/">
+  <link rel="icon" href="/assets/hammer.svg" type="image/svg+xml">
+  <link rel="preload" href="/assets/sora.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/assets/twilight.webp" as="image">
+  <meta property="og:title" content="HammerOverlay | Discord timestamps in a few keystrokes">
+  <meta property="og:description" content="Turn a time into a Discord timestamp, right here or with a Windows shortcut.">
+  <meta property="og:url" content="https://hammeroverlay.basicbit.net/">
+  <meta property="og:image" content="https://hammeroverlay.basicbit.net/assets/share.png">
+  <meta property="og:image:alt" content="HammerOverlay, Discord timestamps in a few keystrokes">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="/home.css">
+  <script type="module" src="/app.js"></script>
 </head>
 <body>
-  <header><a href="/">HammerOverlay</a></header>
+  <svg aria-hidden="true" class="sprite" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="windows" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 2h9.4v9.4H2zm10.6 0H22v9.4h-9.4zM2 12.6h9.4V22H2zm10.6 0H22V22h-9.4z"/></symbol>
+    <symbol id="enter" viewBox="0 0 24 24"><path d="M20 5v10H4m6-6-6 6 6 6"/></symbol>
+    <symbol id="duplicate" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.25"/><path d="M12 6.8V12l3.6 2.2"/></symbol>
+    <symbol id="date-icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M7.6 3v4m8.8-4v4M3 10.2h18m-13.6 4h.2m4.3 0h.2m4.3 0h.2m-9.2 3.3h.2m4.3 0h.2"/></symbol>
+    <symbol id="discord" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M20.3 4.6a18 18 0 0 0-4.6-1.5l-.6 1.3a16 16 0 0 0-6.2 0l-.6-1.3a17 17 0 0 0-4.6 1.5C.8 9 .1 13.2.4 17.3a19 19 0 0 0 5.7 2.9l1.2-2-1.9-1 .5-.4c3.8 1.8 8.3 1.8 12.1 0l.5.4-1.9 1 1.2 2a18 18 0 0 0 5.8-2.9c.5-4.8-.9-9-3.3-12.7ZM8.2 14.8c-1.25 0-2.2-1.2-2.2-2.6s.95-2.6 2.2-2.6 2.3 1.2 2.3 2.6-1.05 2.6-2.3 2.6Zm7.6 0c-1.25 0-2.3-1.2-2.3-2.6s1.05-2.6 2.3-2.6 2.2 1.2 2.2 2.6-.95 2.6-2.2 2.6Z"/></symbol>
+  </svg>
+  <a class="skip" href="#when">Skip to timestamp generator</a>
   <main>
-    <p class="eyebrow">Windows desktop app</p>
-    <h1>HammerOverlay</h1>
-    <p class="intro">Turn “tomorrow at 5 pm” into a Discord timestamp from a small desktop overlay.</p>
-    <p>Open the overlay with your global shortcut, type a time or choose one on the calendar, and copy the format you want. Discord displays the timestamp in each reader’s time zone.</p>
-    <p>Basic parsing and the calendar work without an account. Sign in with Google to use the hosted fallback when the local parser can’t resolve an expression while the hosted model is warming up.</p>
-    <p class="actions"><a class="primary" href="https://github.com/BASIC-BIT/discord-time-app/releases/latest">Download for Windows</a><a href="https://github.com/BASIC-BIT/discord-time-app">View source</a></p>
+    <div class="sky">
+      <header class="nav width">
+        <a class="brand" href="/" aria-label="HammerOverlay home"><img src="/assets/hammer.svg" alt="" width="38" height="38">HammerOverlay</a>
+        <nav aria-label="Main">
+          <a class="how-link" href="#how-it-works">How it works</a>
+          <a class="github" href="https://github.com/BASIC-BIT/discord-time-app" aria-label="GitHub source code">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .9a11.4 11.4 0 0 0-3.6 22.2c.57.1.78-.25.78-.55v-2.13c-3.17.69-3.84-1.34-3.84-1.34-.52-1.32-1.27-1.67-1.27-1.67-1.04-.71.07-.7.07-.7 1.15.08 1.75 1.18 1.75 1.18 1.02 1.75 2.67 1.24 3.32.95.1-.74.4-1.24.73-1.53-2.53-.29-5.19-1.27-5.19-5.64 0-1.25.45-2.26 1.18-3.06-.12-.29-.51-1.45.12-3.02 0 0 .96-.31 3.14 1.17a10.9 10.9 0 0 1 5.72 0c2.18-1.48 3.13-1.17 3.13-1.17.63 1.57.24 2.73.12 3.02.74.8 1.18 1.81 1.18 3.06 0 4.38-2.67 5.35-5.21 5.64.41.36.78 1.05.78 2.12v3.13c0 .31.21.66.79.55A11.4 11.4 0 0 0 12 .9Z"/></svg>
+            <span>GitHub</span>
+          </a>
+          <a class="download" href="https://github.com/BASIC-BIT/discord-time-app/releases/latest">
+            <svg aria-hidden="true"><use href="#windows"/></svg><span><span class="for-windows">Download for </span>Windows<span class="mobile-only"> app</span></span>
+          </a>
+        </nav>
+      </header>
+      <section class="hero" aria-labelledby="title">
+        <h1 id="title">Discord timestamps<br><span>in a few keystrokes.</span></h1>
+        <p class="intro">Type a time and paste it into Discord. Everyone sees it in their own time zone.</p>
+        <form id="generator" autocomplete="off" aria-label="Discord timestamp generator" novalidate>
+          <div id="text-entry">
+            <div class="expression">
+              <svg aria-hidden="true"><use href="#clock"/></svg>
+              <input id="when" type="text" value="Tomorrow at 7pm" placeholder="Type a time, like tomorrow at 7pm" aria-label="Time to share" aria-describedby="keyboard" maxlength="1024" spellcheck="false" autocapitalize="off" enterkeyhint="done" disabled>
+              <button id="calendar" type="button" aria-label="Choose date and time" title="Choose date and time" aria-expanded="false" aria-controls="manual">
+                <svg aria-hidden="true"><use href="#date-icon"/></svg>
+              </button>
+            </div>
+            <div class="examples">
+              <span>Try</span>
+              <button type="button">In 30 minutes</button>
+              <button type="button">Friday at 8pm</button>
+              <button type="button">Tomorrow at noon</button>
+            </div>
+          </div>
+          <div id="manual" hidden>
+            <div class="picker-fields">
+              <label>Date<input type="date" id="day" min="1970-01-01" max="9999-12-31" required></label>
+              <label>Time<input type="time" id="hour" required></label>
+              <button class="quiet" type="button" id="use-text">Use text</button>
+            </div>
+            <p id="local-zone"></p>
+          </div>
+          <div id="result" hidden>
+            <div class="preview-heading">
+              <h2><svg aria-hidden="true"><use href="#discord"/></svg>Discord preview</h2>
+              <label class="format">
+                <span id="format-name">Date &amp; time</span><svg aria-hidden="true"><use href="#chevron"/></svg>
+                <select id="format" aria-label="Timestamp format"></select>
+              </label>
+            </div>
+            <div class="message" aria-label="Example message">
+              <img src="/assets/nova.svg" alt="" width="42" height="42">
+              <div>
+                <div class="author">Nova <span id="sent"></span></div>
+                <div class="message-body">Game night <span id="preview" aria-describedby="description"></span><span class="sr" id="description"></span></div>
+                <div id="zone-info" hidden></div>
+              </div>
+            </div>
+            <div class="output">
+              <input id="code" aria-label="Discord timestamp code" readonly spellcheck="false">
+              <button id="copy" type="submit" class="primary">
+                <svg aria-hidden="true"><use id="copy-icon" href="#duplicate"/></svg><span id="copy-label">Copy timestamp</span><svg class="return" aria-hidden="true"><use href="#enter"/></svg>
+              </button>
+            </div>
+          </div>
+          <div id="notice" hidden>
+            <p id="status" role="status"></p>
+            <div id="choices"></div>
+            <button id="parse" class="primary" type="button" hidden>Parse time<svg aria-hidden="true"><use href="#enter"/></svg></button>
+            <p class="privacy" id="cloud-note" hidden>Choose Parse time or press Enter here to send your text to Convex and OpenAI. <a href="/privacy.html#browser">Privacy</a></p>
+          </div>
+          <p id="copy-status" role="status" class="sr"></p>
+          <span id="keyboard" class="sr">Use the up and down arrows to change formats. Press Enter to copy a preview. When Parse time appears, Enter in the time field sends your text for smart parsing.</span>
+          <noscript>Enable JavaScript to make timestamps here, or download the Windows app.</noscript>
+        </form>
+        <a class="shortcut" href="#how-it-works">
+          <span>On Windows, press</span>
+          <span class="keys"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>H</kbd></span>
+          <span>from any app <svg aria-hidden="true"><use href="#chevron"/></svg></span>
+        </a>
+      </section>
+    </div>
+    <section class="desktop width" id="how-it-works" aria-labelledby="desktop-title">
+      <div class="instructions">
+        <p class="kicker"><svg aria-hidden="true"><use href="#windows"/></svg>Windows app</p>
+        <h2 id="desktop-title">Stay in the chat.</h2>
+        <p class="subtitle">The desktop shortcut opens a small overlay right where you’re typing.</p>
+        <ol>
+          <li><div>Press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>H</kbd> to open HammerOverlay.</div></li>
+          <li><div>Type a time like <b>5pm</b> or <b>in 20 minutes</b>. Use <kbd>↑</kbd> <kbd>↓</kbd> to change the format.</div></li>
+          <li><div>Press <kbd>Enter</kbd> to copy, then <kbd>Ctrl</kbd> + <kbd>V</kbd> to paste it into your message.</div></li>
+        </ol>
+        <a class="primary download" href="https://github.com/BASIC-BIT/discord-time-app/releases/latest"><svg aria-hidden="true"><use href="#windows"/></svg>Download for Windows</a>
+        <p class="small">Windows x64 · No account required · <a href="https://github.com/BASIC-BIT/discord-time-app/releases">All releases</a></p>
+      </div>
+      <figure>
+        <a href="/assets/windows-overlay.png" aria-label="Open full-size Windows overlay screenshot">
+          <img src="/assets/windows-overlay.png" width="598" height="813" alt="HammerOverlay on Windows shows Easter as March 28, 2027, with the long date selected." loading="lazy">
+        </a>
+      </figure>
+    </section>
+    <section class="faq width" aria-labelledby="faq-title">
+      <h2 id="faq-title">Common questions</h2>
+      <div>
+        <details>
+          <summary>What will my friends see?</summary>
+          <p>Paste the copied code into a Discord message and send it. Each person sees the same moment in their local time. Choose Relative for a countdown like “in 30 minutes” that Discord updates as time passes.</p>
+        </details>
+        <details>
+          <summary>Which time zone does it use?</summary>
+          <p>The generator uses your device’s time zone<span id="your-zone"></span>. To share a time in another zone, include it in the text, like “Friday at 8pm Pacific”. Check the preview in your own time before copying.</p>
+        </details>
+        <details>
+          <summary>Do I need to sign in?</summary>
+          <p>No. The browser handles simple times and calendar picks locally. When you see Parse time, choose it or press Enter in the time field to use cloud parsing. Guest limits apply.</p>
+          <p>On Windows, the app can use RunPod and automatically fall back to Convex and OpenAI. Turning off “Use cloud AI fallback” in Settings stops requests to Convex and OpenAI for parsing. RunPod can still process expressions. <a href="/privacy.html">Read the privacy policy</a>.</p>
+        </details>
+        <details>
+          <summary>What does the Windows download install?</summary>
+          <p>The x64 installer adds the desktop overlay and its updater. Version 0.1.12 uses a test certificate, so Windows may show an unknown publisher. You can use the generator on this page without installing anything.</p>
+        </details>
+      </div>
+    </section>
   </main>
-  <footer>
+  <footer class="width">
+    <a class="brand" href="/"><img src="/assets/hammer.svg" width="28" height="28" alt="">HammerOverlay</a>
+    <span>© BASIC BIT LLC</span>
     <nav aria-label="Site links">
+      <a href="https://github.com/BASIC-BIT/discord-time-app">GitHub</a>
       <a href="/privacy.html">Privacy policy</a>
       <a href="/terms.html">Terms of service</a>
       <a href="mailto:basic@basicbit.net">Support</a>
     </nav>
-    <p>BASIC BIT LLC</p>
   </footer>
 </body>
 </html>
