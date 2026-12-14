@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const tauri = new URL('../src-tauri/', import.meta.url);
 const config = JSON.parse(readFileSync(new URL('tauri.conf.json', tauri), 'utf8'));
@@ -66,9 +70,41 @@ test('Windows bundle and tray use the multi-size HammerOverlay icon', () => {
   for (const size of [16, 24, 32, 48, 64, 256]) {
     assert.ok(sizes.has(size), `missing ${size}px frame in ${path}`);
   }
+});
 
-  // Keep the artwork verified in the installed MSI, even if a replacement has all six sizes.
-  const verifiedIconSha256 = '4bcf7da4ead18011659e384d13f9441864be8993ba1f042f5610a74cb0ed4611';
-  assert.equal(createHash('sha256').update(ico).digest('hex'), verifiedIconSha256,
-    'Windows icon differs from the verified HammerOverlay artwork. See docs/development.md.');
+// Tauri may write the same ICNS images in a different order on each run.
+function icnsImages(data) {
+  const images = [];
+  for (let pos = 8; pos < data.length;) {
+    const length = data.readUInt32BE(pos + 4);
+    assert.ok(length > 8 && pos + length <= data.length, 'invalid ICNS entry');
+    images.push(createHash('sha256').update(data.subarray(pos, pos + length)).digest('hex'));
+    pos += length;
+  }
+  return images.sort();
+}
+
+test('Windows packaging uses the icons rendered from public/hammer.svg', {
+  skip: process.platform !== 'win32' && 'Compare artwork on the Windows build platform',
+}, (t) => {
+  const output = mkdtempSync(join(tmpdir(), 'hammeroverlay-icons-'));
+  t.after(() => rmSync(output, { recursive: true, force: true }));
+  const cli = fileURLToPath(import.meta.resolve('@tauri-apps/cli/tauri.js'));
+  execFileSync(process.execPath, [cli, 'icon', 'public/hammer.svg', '--output', output], {
+    cwd: new URL('../', import.meta.url),
+    stdio: 'pipe',
+    timeout: 60000,
+  });
+
+  const artwork = [
+    'icon.ico', 'icon.png', '32x32.png', '128x128.png', '128x128@2x.png', 'StoreLogo.png',
+    ...[30, 44, 71, 89, 107, 142, 150, 284, 310].map(size => `Square${size}x${size}Logo.png`),
+  ];
+  for (const file of artwork) {
+    const actual = readFileSync(new URL(`icons/${file}`, tauri));
+    assert.ok(actual.equals(readFileSync(join(output, file))),
+      `${file} differs from public/hammer.svg. See docs/development.md.`);
+  }
+  assert.deepEqual(icnsImages(readFileSync(new URL('icons/icon.icns', tauri))),
+    icnsImages(readFileSync(join(output, 'icon.icns'))), 'icon.icns differs from public/hammer.svg');
 });

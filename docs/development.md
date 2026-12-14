@@ -46,7 +46,13 @@ The desktop app previews the seven formats below. The website also supports `s` 
 
 Edit [public/hammer.svg](../public/hammer.svg). The web view and README use this file directly. The executable and tray use [icon.ico](../src-tauri/icons/icon.ico).
 
-Run `npm run tauri -- icon public/hammer.svg --output src-tauri/target/icon-preview` to build the icon set. Copy the matching files into [src-tauri/icons](../src-tauri/icons/). Keep the other platforms' extra output in the target directory. Run `npm run test:release-config` to check the bundled PNG sizes, the ICNS file length, and the Windows bundle and tray paths. The test also checks all six Windows sizes and the SHA-256 of the verified icon. An intentional artwork change will fail the hash check until you verify the new MSI.
+Run `npm run tauri -- icon public/hammer.svg --output src-tauri/target/icon-preview` on Windows with the CLI from `npm ci`. Copy these 16 files into [src-tauri/icons](../src-tauri/icons/).
+
+- `icon.ico`, `icon.icns` and `icon.png`
+- `32x32.png`, `128x128.png` and `128x128@2x.png`
+- `StoreLogo.png` and the nine `Square…Logo.png` files (30, 44, 71, 89, 107, 142, 150, 284 and 310 pixels)
+
+Run `npm run test:release-config`. It checks the bundle and tray paths, PNG dimensions, ICNS length and all six Windows icon sizes on every platform. On Windows it also renders the SVG in a temporary folder and compares all 16 files. ICNS images can appear in a different order, so the test compares the individual entries.
 
 ### Check the installed Windows icon
 
@@ -80,5 +86,3 @@ Install the **HammerOverlay Icon Check** MSI from `src-tauri/target/release/bund
 ```
 
 Launch **HammerOverlay Icon Check** from the Start menu. Check the installed executable, shortcuts and small tray icon. Quit and uninstall only the test app when done.
-
-After checking the new artwork in Windows, run `(Get-FileHash src-tauri/icons/icon.ico -Algorithm SHA256).Hash.ToLowerInvariant()` in PowerShell. Update `verifiedIconSha256` in [the icon test](../scripts/check-desktop-icon.test.mjs) with that value, then rerun `npm run test:release-config`.
