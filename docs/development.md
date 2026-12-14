@@ -46,4 +46,37 @@ The desktop app previews the seven formats below. The website also supports `s` 
 
 Edit [public/hammer.svg](../public/hammer.svg). The web view and README use this file directly. The executable and tray use [icon.ico](../src-tauri/icons/icon.ico).
 
-Run `npm run tauri -- icon public/hammer.svg --output src-tauri/target/icon-preview` to build the icon set. Copy the matching files into [src-tauri/icons](../src-tauri/icons/). Keep the other platforms' extra output in the target directory. Check the new icon in an installed MSI, including the small tray size.
+Run `npm run tauri -- icon public/hammer.svg --output src-tauri/target/icon-preview` to build the icon set. Copy the matching files into [src-tauri/icons](../src-tauri/icons/). Keep the other platforms' extra output in the target directory. Run `npm run test:release-config` to check the bundle and tray paths and all six Windows icon sizes.
+
+### Check the installed Windows icon
+
+Close any running routing smoke app before testing alongside the release. The two test builds share port `8858` and a single-instance ID. From the repository root in PowerShell, copy the [routing smoke configuration](../src-tauri/tauri.routing-smoke.conf.json) with a separate product name and app ID. This keeps the release icon paths.
+
+```powershell
+$config = Get-Content -Raw src-tauri/tauri.routing-smoke.conf.json | ConvertFrom-Json
+$config.productName = 'HammerOverlay Icon Check'
+$config.identifier = 'com.hammer-overlay.icon-check-1214'
+$override = Join-Path $env:TEMP 'tauri.icon-check.json'
+$config | ConvertTo-Json | Set-Content -Encoding ascii -LiteralPath $override
+npm run tauri -- build --config $override --features routing-smoke --bundles msi
+```
+
+Install the **HammerOverlay Icon Check** MSI from `src-tauri/target/release/bundle/msi`. Before the first launch, create `%APPDATA%\com.hammer-overlay.icon-check-1214\settings.json` in a fresh test profile with the following settings. They give the test app its own shortcut and disable automatic clipboard loading and hosted parsing.
+
+```json
+{
+  "settings": {
+    "settings_schema_version": 2,
+    "global_hotkey": "ctrl+alt+shift+f11",
+    "auto_start": false,
+    "auto_load_clipboard": false,
+    "use_llm_parsing": false,
+    "local_slm_enabled": false,
+    "local_slm_auto_start": false,
+    "local_slm_prewarm": false,
+    "slm_mode": "local"
+  }
+}
+```
+
+Launch **HammerOverlay Icon Check** from the Start menu. Check the installed executable, shortcuts and small tray icon. Quit and uninstall only the test app when done.
