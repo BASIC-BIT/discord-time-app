@@ -189,6 +189,8 @@ p a, .faq a { text-decoration: underline; text-underline-offset: 3px; }
   counter-increment: steps; content: counter(steps); flex: none; color: #c7b1ff; text-align: center;
   font-weight: 700; width: 29px; line-height: 28px; border-radius: 50%; background: #282249;
 }
+.instructions li div { text-wrap: balance; }
+.instructions li span { white-space: nowrap; }
 .instructions kbd { padding: 2px 5px; margin: 0 1px; }
 .instructions .small { margin-top: 17px; }
 figure {
