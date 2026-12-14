@@ -18,9 +18,11 @@ Use the calendar to pick a date and time. In the Windows app, you can edit resul
 
 ## Privacy
 
-No account required. The browser handles simple times locally. If it needs help, it sends your text to Convex and OpenAI after you pause typing. Uncheck **Cloud parsing** before typing to keep text on your device.
+The browser converter works without an account. If it can’t parse a time locally, it can send unfinished text to Convex and OpenAI when you pause. To keep your text on this device, [turn off cloud parsing before typing](https://hammeroverlay.basicbit.net/privacy.html#browser).
 
-In the Windows app, turning off **Use cloud AI fallback** stops requests to Convex and OpenAI. To keep text local, also uncheck **Enable SLM parsing** for RunPod and save your settings. [Privacy policy](https://hammeroverlay.basicbit.net/privacy.html)
+On Windows, you can use cloud fallback as a guest. The app may ask you to sign in if guest access is unavailable or you reach a guest limit.
+
+To keep Windows parsing local, open **Settings**, uncheck **Use cloud AI fallback** (Convex and OpenAI) and **Enable SLM parsing** (RunPod), then save. [Privacy policy](https://hammeroverlay.basicbit.net/privacy.html)
 
 ## Development
 
