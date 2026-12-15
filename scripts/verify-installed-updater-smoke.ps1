@@ -44,6 +44,9 @@ Legs:
 .PARAMETER ApplicationCommit Exact frozen application commit for a runner-only candidate. Application paths
                          must match it and artifacts must carry that stamp, even with AllowStaleArtifacts.
 .PARAMETER NoNpm         Build through node only, with npm dropped from PATH (also used when npm is absent).
+                         Requires matching dependency lockfiles. Building a missing oldhop MSI
+                         requires npm and may download packages. Use -KeepArtifacts to reuse
+                         the MSI on subsequent runs with the same -OldCommit and -WorkDir.
 .PARAMETER NodeExe       Node runtime for -NoNpm builds. Default: node on PATH, else C:\ProgramData\nvm\v24.22.2\node.exe.
 .PARAMETER Elevated      Internal: set on the elevated re-launch.
 .PARAMETER ViaRunAs      Internal: the elevated run came from the RunAs relaunch (recorded in the reports).
@@ -284,7 +287,7 @@ function New-BuildWorktree {
 
 # The stamp written to <artifacts>\new.commit: HEAD, plus '+dirty' when the built paths have uncommitted changes.
 function Get-TreeState {
-    $dirty = git -C $repoRoot status --porcelain -- src src-tauri api shared scripts/prepare-api-sidecar.mjs package.json
+    $dirty = git -C $repoRoot status --porcelain -- src src-tauri api shared scripts/prepare-api-sidecar.mjs scripts/sidecar-supplemental-notices.txt package.json package-lock.json
     [pscustomobject]@{ Dirty = $dirty; State = (git -C $repoRoot rev-parse HEAD) + $(if ($dirty) { '+dirty' } else { '' }) }
 }
 
@@ -1047,7 +1050,7 @@ function Get-ArtifactFreshness {
     if ($ApplicationCommit) {
         $expected = git -C $repoRoot rev-parse --verify "$ApplicationCommit^{commit}"
         if ($LASTEXITCODE -ne 0) { throw 'ApplicationCommit must identify a local commit.' }
-        $applicationPaths = @('src', 'src-tauri', 'api', 'shared', 'package.json', 'package-lock.json', 'scripts/prepare-api-sidecar.mjs')
+        $applicationPaths = @('src', 'src-tauri', 'api', 'shared', 'package.json', 'package-lock.json', 'scripts/prepare-api-sidecar.mjs', 'scripts/sidecar-supplemental-notices.txt')
         $changed = git -C $repoRoot diff $expected -- @applicationPaths
         if ($LASTEXITCODE -ne 0) { throw 'Could not verify application source.' }
         $uncommitted = git -C $repoRoot status --porcelain -- @applicationPaths

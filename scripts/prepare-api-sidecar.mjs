@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,19 @@ const addon = requireApi.resolve('better-sqlite3/build/Release/better_sqlite3.no
 // This process is the Node runtime we ship. Catch stale native dependencies
 // from another Node version before touching a previously working stage.
 requireApi(addon);
+
+// The official Windows archive puts LICENSE next to node.exe. Unix archives
+// put the executable in bin/ and the license in the installation root.
+function nodeNotices() {
+  const bin = path.dirname(process.execPath);
+  for (const dir of [bin, path.dirname(bin)]) {
+    const file = path.join(dir, 'LICENSE');
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, 'utf8');
+    if (text.includes('Copyright Node.js contributors')) return `Node.js ${process.version}\n\n${text}`;
+  }
+  throw new Error(`Missing Node.js ${process.version} LICENSE at ${bin} or its parent. Use the full Node.js distribution.`);
+}
 
 function licenseFiles(dir) {
   const files = [];
@@ -41,13 +54,15 @@ function thirdPartyNotices(inputs) {
   // and check the exact package version before using the supplement.
   const supplement = readFileSync(new URL('./sidecar-supplemental-notices.txt', import.meta.url), 'utf8');
   const covered = new Set(supplement.split(/\r?\n/));
-  const notices = [];
+  const notices = [nodeNotices()];
   for (const dir of [...packages].sort()) {
     const pkg = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8'));
     const id = `${pkg.name}@${pkg.version}`;
     const files = licenseFiles(dir).sort();
     if (!files.length) {
-      if (!covered.has(id) || pkg.license !== 'MIT') throw new Error(`Missing license text for ${id}`);
+      if (!covered.has(id) || pkg.license !== 'MIT') {
+        throw new Error(`Missing license text for ${id}. Verify the upstream terms and update scripts/sidecar-supplemental-notices.txt.`);
+      }
       continue;
     }
     notices.push(`${id} (${pkg.license ?? 'see below'})`);
