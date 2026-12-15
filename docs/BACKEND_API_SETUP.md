@@ -48,7 +48,11 @@ VITE_API_KEY=STATIC_KEY_123
 npm run start
 ```
 
-The desktop build stages a bundled Node runtime, `api/dist`, and production API dependencies with `npm run prepare:api-sidecar`. At runtime, the app starts the bundled sidecar API when the local parser service is not already healthy. Debug builds may use `HAMMEROVERLAY_API_ENTRYPOINT` or `HAMMEROVERLAY_NODE` to override the entrypoint or Node executable during development. Release builds ignore those development overrides unless `HAMMEROVERLAY_ALLOW_DEV_API_OVERRIDES=1` is set.
+The desktop build bundles the parser and its JavaScript dependencies into `api/dist/index.js`. It ships Node, the native SQLite addon, a CommonJS package marker and third-party notices alongside that file. Keep `node_modules` out of the installer. Windows Installer has to track and remove each file during upgrades.
+
+From the repository root, run `npm run build:desktop` and then `npm --prefix api run test:sidecar`. The test copies the staged parser outside the checkout and runs it with its own Node executable, a temporary database and local test endpoints. To check an extracted MSI, append `-- "C:\path\to\HammerOverlay\api"` to the test command.
+
+At runtime, the app starts the bundled sidecar API when the local parser service is not already healthy. Debug builds may use `HAMMEROVERLAY_API_ENTRYPOINT` or `HAMMEROVERLAY_NODE` to override the entrypoint or Node executable during development. Release builds ignore those development overrides unless `HAMMEROVERLAY_ALLOW_DEV_API_OVERRIDES=1` is set.
 
 OpenAI and Langfuse secrets are not bundled. For local development, the launcher forwards values from `api/.env` when present. Installed builds need those values supplied through environment/config until a Settings UI for parser credentials exists.
 

@@ -166,7 +166,7 @@ function Invoke-TauriCli {
 }
 
 # build:desktop without npm: api tsc (api/package.json "build": "tsc --strict"), sidecar staging, vite.
-# prepare-api-sidecar.mjs still runs `npm ci` itself unless its staging stamp is current.
+# Current builds bundle directly from the API dependencies installed above.
 function Invoke-DesktopBuildWithoutNpm {
     param([string]$SourceRoot)
     Push-Location (Join-Path $SourceRoot 'api')
@@ -244,20 +244,42 @@ function Remove-BuildWorktree {
     if (Test-Path $Tree) {
         foreach ($rel in $BuildTreeLinks) {
             $link = Join-Path $Tree $rel
-            if ((Get-Item $link -ErrorAction SilentlyContinue).LinkType -eq 'Junction') { cmd /c rmdir "$link" | Out-Null }
+            if ((Get-Item -LiteralPath $link -ErrorAction SilentlyContinue).LinkType -eq 'Junction') {
+                [IO.Directory]::Delete($link)
+            }
         }
         git -C $repoRoot worktree remove --force $Tree
     }
     git -C $repoRoot worktree prune
 }
 
-# A detached worktree of $Commit that borrows this checkout's node_modules through junctions.
+# The pre-bundle release has a different API lockfile. Reuse identical installs
+# only. Never run npm ci through a junction into the developer's checkout.
+function Initialize-BuildDependencies {
+    param([string]$Tree)
+    foreach ($rel in $BuildTreeLinks) {
+        $target = Join-Path $Tree $rel
+        $source = Join-Path $repoRoot $rel
+        $dir = Split-Path -Parent $target
+        $currentLock = Join-Path (Split-Path -Parent $source) 'package-lock.json'
+        $treeLock = Join-Path $dir 'package-lock.json'
+        if (Test-Path -LiteralPath $target) { throw "Expected a fresh dependency directory at $target" }
+        if ((Get-FileHash -LiteralPath $currentLock).Hash -eq (Get-FileHash -LiteralPath $treeLock).Hash) {
+            New-Item -ItemType Junction -Path $target -Target $source | Out-Null
+        } else {
+            Assert-True $script:useNpm "npm is required to install the dependencies locked by $treeLock."
+            & npm --prefix $dir ci --no-audit --fund=false | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "npm ci failed for $treeLock." }
+        }
+    }
+}
+
 function New-BuildWorktree {
     param([string]$Tree, [string]$Commit)
     Remove-BuildWorktree $Tree
     git -C $repoRoot worktree add --detach $Tree $Commit | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "git worktree add $Commit failed." }
-    foreach ($rel in $BuildTreeLinks) { New-Item -ItemType Junction -Path (Join-Path $Tree $rel) -Target (Join-Path $repoRoot $rel) | Out-Null }
+    Initialize-BuildDependencies $Tree
 }
 
 # The stamp written to <artifacts>\new.commit: HEAD, plus '+dirty' when the built paths have uncommitted changes.
@@ -304,10 +326,6 @@ function Invoke-Builds {
             $newSource = $repoRoot
             if (-not $dirty) {
                 New-BuildWorktree $newTree HEAD
-                # The sidecar staging stamp hashes relative paths and contents, so this checkout's
-                # staging stays current in the worktree and prepare-api-sidecar skips its npm ci.
-                $staging = Join-Path $repoRoot 'src-tauri\sidecars'
-                if (Test-Path $staging) { Copy-Item -LiteralPath $staging (Join-Path $newTree 'src-tauri\sidecars') -Recurse -Force }
                 # Share the compiled dependencies; the bundle lands under this target dir.
                 $env:CARGO_TARGET_DIR = Join-Path $repoRoot 'src-tauri\target'
                 $newSource = $newTree
@@ -321,12 +339,8 @@ function Invoke-Builds {
         }
         if ($needOld) {
             Assert-True (Test-Path $pubPath) "Saved smoke public key $pubPath exists."
-            New-BuildWorktree $oldTree $OldCommit
-            # Same lockfiles, so the old tree can borrow this tree's node_modules.
-            foreach ($rel in 'package-lock.json', 'api\package-lock.json') {
-                Assert-True ((Get-FileHash (Join-Path $repoRoot $rel)).Hash -eq (Get-FileHash (Join-Path $oldTree $rel)).Hash) "$rel is identical in $OldCommit (node_modules can be shared)."
-            }
             Assert-True $script:useNpm 'The old-code build needs npm: prepare-api-sidecar.mjs runs npm ci for the sidecar staging.'
+            New-BuildWorktree $oldTree $OldCommit
             # Share the compiled dependencies; the bundle lands under this target dir.
             $env:CARGO_TARGET_DIR = Join-Path $repoRoot 'src-tauri\target'
             try {

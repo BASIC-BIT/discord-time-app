@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,6 +29,10 @@ function checkStrictSchema(value: unknown): void {
 async function main() {
   const directory = await mkdtemp(join(tmpdir(), 'temporal-warmup-fallback-'));
   assert(directory.startsWith(join(tmpdir(), 'temporal-warmup-fallback-')));
+  const packaged = process.argv[2] === '--sidecar';
+  const api = packaged ? join(directory, 'packaged api') : fileURLToPath(new URL('..', import.meta.url));
+  const node = packaged ? join(api, 'bin', process.platform === 'win32' ? 'node.exe' : 'node') : process.execPath;
+  const args = packaged ? ['--no-global-search-paths', join(api, 'dist', 'index.js')] : ['--import', 'tsx', 'src/index.ts'];
   let llmCalls = 0;
   let semanticPayloadChecks = 0;
   let slmCalls = 0;
@@ -123,6 +127,15 @@ async function main() {
   const llmUrl = await listen(llm);
   const slmUrl = await listen(slm);
   try {
+    if (packaged) {
+      // An installed sidecar cannot borrow the checkout's node_modules. Check
+      // the file budget before copying so an accidental full install fails fast.
+      const source = process.argv[3] ?? fileURLToPath(new URL('../../src-tauri/sidecars/hammer-overlay-api', import.meta.url));
+      const files = await readdir(source, { recursive: true });
+      assert(!files.includes('node_modules') && files.length <= 10, `Unexpected sidecar layout (${files.length} entries)`);
+      assert(files.includes('THIRD-PARTY-NOTICES.txt'));
+      await cp(source, api, { recursive: true });
+    }
     for (const { warming, warmupEnabled, hosted } of [
       { warming: true, warmupEnabled: true, hosted: true },
       { warming: false, warmupEnabled: true, hosted: true },
@@ -134,8 +147,8 @@ async function main() {
       const reservation = createServer();
       const apiUrl = await listen(reservation);
       await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()));
-      const child = spawn(process.execPath, ['--import', 'tsx', 'src/index.ts'], {
-        cwd: fileURLToPath(new URL('..', import.meta.url)),
+      const child = spawn(node, args, {
+        cwd: api,
         env: { ...process.env, NODE_ENV: 'production', PORT: new URL(apiUrl).port,
           STATIC_API_KEY: 'test-local-key', DB_PATH: join(directory, `${warming}-${warmupEnabled}-${hosted}.db`), LANGFUSE_ENABLED: 'false',
           TELEMETRY_HMAC_KEY: 'test-warmup-telemetry-key',
@@ -178,11 +191,24 @@ async function main() {
         assert.equal(resolved.status, 200);
         const resolvedBody = await resolved.json();
         assert.equal(resolvedBody.epoch, 1795039200);
+        if (packaged) {
+          const health = await (await fetch(`${apiUrl}/health`)).json();
+          assert.equal(health.runtime.pid, child.pid);
+          assert(health.database.tables.includes('temporal_generations'));
+          assert(health.database.totalRequests > 0, 'the bundled SQLite addon must persist successful parses');
+        }
         if (!warming) {
           assert.equal(resolvedBody.method, 'agent+plan');
           assert.equal(resolvedBody.debug?.endpointWarming, undefined);
           assert.equal(llmCalls, before, 'the normal RunPod path must not invoke the LLM');
 
+          endpointPlan = parseTemporalPlanPlannerOutput({ outcome: 'plans', reason: 'Next Easter.', plans: [{
+            label: 'Easter 2027', confidence: 0.9,
+            steps: [{ op: 'resolve_holiday', holidayName: 'easter', precision: 'date', year: 2027 }],
+          }] });
+          const upcoming = await parse('easter');
+          assert.equal(upcoming.status, 200);
+          assert.equal((await upcoming.json()).epoch, Date.parse('2027-03-28T16:00:00Z') / 1000);
           endpointPlan = pastEasterPlan;
           const easter = await parse('easter');
           assert.equal(easter.status, 400);
@@ -251,6 +277,10 @@ async function main() {
       }
     }
     assert(slmCalls > 0, 'RunPod warming must continue alongside parsing');
+    if (packaged) {
+      console.log('Packaged sidecar passed SQLite, warmup, plan execution, relay handoff and cancellation checks.');
+      return;
+    }
     const previousBase = process.env.OPENAI_BASE_URL;
     try {
       process.env.OPENAI_BASE_URL = `${llmUrl}/v1`;

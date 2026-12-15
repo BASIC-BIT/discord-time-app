@@ -91,7 +91,7 @@ jobs:
       - name: Test Windows updater smoke harness
         shell: powershell
         run: |
-          foreach ($test in @('diagnostics', 'http', 'handoff', 'reset')) {
+          foreach ($test in @('diagnostics', 'http', 'handoff', 'reset', 'dependencies')) {
             & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts/test-updater-smoke-$test.ps1"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
@@ -162,6 +162,9 @@ jobs:
 
       - name: Prepare API sidecar resources
         run: npm run prepare:api-sidecar
+
+      - name: Test the packaged parser outside the checkout
+        run: npm --prefix api run test:sidecar
 
       - name: Check Rust formatting
         working-directory: src-tauri
