@@ -161,6 +161,9 @@ jobs:
         run: |
           npm run tauri build
 
+      - name: Test the packaged parser outside the checkout
+        run: npm --prefix api run test:sidecar
+
       - name: Code sign (Windows)
         id: code_sign
         if: matrix.platform == 'windows-latest'

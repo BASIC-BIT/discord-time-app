@@ -3,6 +3,10 @@ import * as path from 'path';
 import * as fs from 'fs';
 import { GenerationOutcomeRecord, GenerationRecord, UsageRecord } from './types';
 
+// Only the desktop bundle defines this filename. In development better-sqlite3
+// can use its normal package-relative lookup, which needs separate JS files.
+declare const __HAMMER_SQLITE_ADDON__: string | undefined;
+
 /**
  * Database manager for usage logging
  * Uses better-sqlite3 for synchronous, high-performance SQLite operations
@@ -17,7 +21,9 @@ export class DatabaseManager {
       fs.mkdirSync(dbDir, { recursive: true });
     }
     
-    this.db = new Database(dbPath);
+    this.db = new Database(dbPath, typeof __HAMMER_SQLITE_ADDON__ === 'string'
+      ? { nativeBinding: path.join(__dirname, __HAMMER_SQLITE_ADDON__) }
+      : {});
     this.db.pragma('foreign_keys = ON');
     this.init();
   }
