@@ -3,7 +3,7 @@ import { parseCalendarContext } from './deterministic';
 import { runTemporalCoalescingGraph, type TemporalGraphOptions } from './graph';
 import type { TemporalFeatureFlags, TemporalModelCostConfig, TemporalParseResponse, TemporalPlanIrEndpointConfig } from './types';
 
-export async function parseTemporalExpression(params: {
+type ParseTemporalParams = {
   text: string;
   timeZone: string;
   openaiApiKey?: string;
@@ -20,7 +20,9 @@ export async function parseTemporalExpression(params: {
   signal?: AbortSignal;
   deadlineMs?: number;
   onModelUsage?: TemporalGraphOptions['onModelUsage'];
-}): Promise<TemporalParseResponse> {
+};
+
+export async function parseTemporalExpression(params: ParseTemporalParams): Promise<TemporalParseResponse> {
   const implementations = createDeterministicTemporalToolImplementations();
   const options: TemporalGraphOptions = params.openaiApiKey === undefined
     ? { implementations }
@@ -48,15 +50,7 @@ export async function parseTemporalExpression(params: {
   if (params.deadlineMs !== undefined) {
     options.deadlineMs = params.deadlineMs;
   }
-  if (params.openaiModel !== undefined && 'openaiApiKey' in options) {
-    options.openaiModel = params.openaiModel;
-  }
-  if (params.openaiReasoningEffort !== undefined && 'openaiApiKey' in options) {
-    options.openaiReasoningEffort = params.openaiReasoningEffort;
-  }
-  if (params.langfuse !== undefined && 'openaiApiKey' in options) {
-    options.langfuse = params.langfuse;
-  }
+  if ('openaiApiKey' in options) configureOpenAi(options, params);
   return runTemporalCoalescingGraph(
     {
       text: params.text,
@@ -64,4 +58,10 @@ export async function parseTemporalExpression(params: {
     },
     options,
   );
+}
+
+function configureOpenAi(options: TemporalGraphOptions, params: ParseTemporalParams): void {
+  if (params.openaiModel !== undefined) options.openaiModel = params.openaiModel;
+  if (params.openaiReasoningEffort !== undefined) options.openaiReasoningEffort = params.openaiReasoningEffort;
+  if (params.langfuse !== undefined) options.langfuse = params.langfuse;
 }

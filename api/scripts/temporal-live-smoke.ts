@@ -97,7 +97,10 @@ async function parseLive(text: string, context: LiveContext = {}): Promise<LiveR
     ...(features === undefined ? {} : { features }),
     langfuse: { enabled: isTruthy(process.env['LANGFUSE_ENABLED']) },
   });
+  return directResult(parsed);
+}
 
+function directResult(parsed: Awaited<ReturnType<typeof parseTemporalExpression>>): LiveResult {
   if (parsed.status === 'resolved' && parsed.epoch !== undefined && parsed.suggestedFormatIndex !== undefined) {
     return {
       ok: true,

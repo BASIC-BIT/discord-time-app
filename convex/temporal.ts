@@ -1,7 +1,7 @@
 'use node';
 
 import { v, ConvexError, type Infer } from 'convex/values';
-import { action } from './_generated/server';
+import { action, type ActionCtx } from './_generated/server';
 import { internal } from './_generated/api';
 import { admitWithConflictRetries } from './admission';
 import { parseTemporalExpression } from '../api/src/temporal/index';
@@ -77,76 +77,168 @@ function admissionCode(error: unknown): unknown {
   if (error instanceof ConvexError && error.data && typeof error.data === 'object' && 'code' in error.data) return error.data.code;
 }
 
+const parseArgs = v.object({
+  text: v.string(),
+  tz: v.string(),
+  now: v.string(),
+  requestId: v.string(),
+  installId: v.optional(v.string()),
+});
+
+function validateInstall(args: Infer<typeof parseArgs>, guest: boolean) {
+  const installId = args.installId ?? '';
+  if (guest && !installId) {
+    throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use hosted parsing.' });
+  }
+  const validInstall = isGuestInstallId(installId);
+  if (guest && !validInstall) {
+    throw new ConvexError({ code: 'guest_invalid', message: 'Guest smart parsing could not identify this install.' });
+  }
+  if (guest && args.text.length > GUEST_INPUT_LIMIT) {
+    throw new ConvexError({ code: 'guest_input_limit', message: 'Guest smart parsing supports up to 1,024 characters. Shorten the input.' });
+  }
+  return { validInstall, installId };
+}
+
+function validateRequest(args: Infer<typeof parseArgs>, guest: boolean) {
+  const { validInstall, installId } = validateInstall(args, guest);
+  if (!args.text.trim() || args.text.length > DISCORD_TIMESTAMP_MAX_INPUT_CHARS || !args.requestId || args.requestId.length > 128) {
+    throw new ConvexError('Invalid temporal request.');
+  }
+  try { Temporal.Instant.from(args.now); }
+  catch { throw new ConvexError('Invalid reference time.'); }
+  try { new Intl.DateTimeFormat('en-US', { timeZone: args.tz }); }
+  catch { throw new ConvexError('Invalid timezone.'); }
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) throw new ConvexError('Hosted parsing is not configured yet.');
+  const eligibleForGuestFallback = validInstall && args.text.length <= GUEST_INPUT_LIMIT;
+  return { apiKey, installId, eligibleForGuestFallback };
+}
+
+function parseAdmissionError(error: unknown) {
+  if (!error || typeof error !== 'object' || !('data' in error)) return;
+  const data = error.data;
+  if (!data || typeof data !== 'object' || !('code' in data) || !('message' in data) || typeof data.message !== 'string') return;
+  const { code, message } = data;
+  if (code === 'sign_in_required' || code === 'rate_limited' || code === 'shared_limit'
+    || code === 'account_daily_limit' || code === 'admission_unavailable') {
+    return new ConvexError({ code, message });
+  }
+}
+
+async function requestAdmission(ctx: ActionCtx, guestInstallId?: string) {
+  try {
+    const quota = guestInstallId === undefined ? {} : { guestInstallId };
+    return await admitWithConflictRetries(() => ctx.runMutation(internal.limits.admit, quota));
+  } catch (error) {
+    if (error instanceof ConvexError) throw error;
+    const known = parseAdmissionError(error);
+    if (known) throw known;
+    console.warn('Smart parsing admission failed', { name: error instanceof Error ? error.name : 'UnknownError' });
+    throw new ConvexError({ code: 'admission_unavailable', message: 'Smart parsing is temporarily unavailable. Try again shortly.' });
+  }
+}
+
+async function admitParse(ctx: ActionCtx, guest: boolean, installId: string, eligibleForGuestFallback: boolean) {
+  try {
+    const admission = await requestAdmission(ctx, guest ? installId : undefined);
+    return { guest, admission };
+  } catch (error) {
+    const code = admissionCode(error);
+    if (guest || code !== 'account_daily_limit') throw error;
+    // Released clients recognize shared_limit. Keep the reason for guest-capable clients.
+    const accountLimit = new ConvexError({
+      code: 'shared_limit',
+      reason: 'account_daily_limit',
+      message: 'This account has reached its daily smart parsing limit. Try again tomorrow.',
+    });
+    if (!eligibleForGuestFallback) throw accountLimit;
+    try {
+      const admission = await requestAdmission(ctx, installId);
+      return { guest: true, admission };
+    } catch (guestError) {
+      const guestCode = admissionCode(guestError);
+      if (guestCode === 'sign_in_required' || guestCode === 'rate_limited' || guestCode === 'shared_limit') throw accountLimit;
+      throw guestError;
+    }
+  }
+}
+
+function resolvedFields(result: TemporalParseResponse) {
+  if (result.status !== 'resolved') return {};
+  return {
+    kind: result.kind ?? 'instant',
+    ...(result.epoch === undefined ? {} : { epoch: result.epoch }),
+    ...(result.suggestedFormatIndex === undefined ? {} : { suggestedFormatIndex: result.suggestedFormatIndex }),
+    ...(result.range === undefined ? {} : { range: publicRange(result.range) }),
+    ...(result.canonical === undefined ? {} : { canonical: publicCanonical(result.canonical) }),
+  };
+}
+
+function publicResult(result: TemporalParseResponse): Infer<typeof publicResponse> {
+  // Parser additions are private until explicitly included here and in the return validator.
+  const unverified = 'Smart parsing could not verify this expression.';
+  return {
+    status: result.status,
+    confidence: result.confidence,
+    method: result.method,
+    assumptions: [],
+    ...resolvedFields(result),
+    ...(result.status === 'needs_clarification' ? {
+      ...(result.clarificationQuestion === undefined ? {} : { clarificationQuestion: result.clarificationQuestion }),
+      ...(result.clarificationAlternatives === undefined ? {} : { clarificationAlternatives: result.clarificationAlternatives.map(publicAlternative) }),
+    } : {}),
+    ambiguity: result.validation.passed ? [] : [unverified],
+    validation: { passed: result.validation.passed, checks: [], warnings: result.validation.passed ? [] : [unverified] },
+    debug: { model: MODEL, reasoningEffort: 'low', ambiguousTimeZone: result.debug?.ambiguousTimeZone === true },
+  };
+}
+
+function logParseError(requestId: string, error: unknown) {
+  // Log diagnostic metadata without raw prompts, provider messages, or credentials.
+  console.error('Hosted parsing failed', {
+    requestId,
+    name: error instanceof Error ? error.name : 'UnknownError',
+    status: error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : null,
+  });
+}
+
+function usageTracker() {
+  let usageEvents = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let usageComplete = true;
+  return {
+    record(usage: { inputTokens: number; outputTokens: number } | null) {
+      usageEvents += 1;
+      if (usage === null) usageComplete = false;
+      else { inputTokens += usage.inputTokens; outputTokens += usage.outputTokens; }
+    },
+    totals(result: TemporalParseResponse | undefined) {
+      return {
+        inputTokens: usageEvents ? inputTokens : result?.debug?.inputTokens ?? 0,
+        outputTokens: usageEvents ? outputTokens : result?.debug?.outputTokens ?? 0,
+        usageComplete: result !== undefined && usageComplete,
+      };
+    },
+  };
+}
+
+function shouldReportLimit(result: TemporalParseResponse) {
+  return result.status !== 'needs_clarification' && (result.status !== 'resolved' || !result.validation.passed);
+}
+
 export const parse = action({
-  args: { text: v.string(), tz: v.string(), now: v.string(), requestId: v.string(), installId: v.optional(v.string()) },
+  args: parseArgs.fields,
   returns: publicResponse,
   handler: async (ctx, args): Promise<Infer<typeof publicResponse>> => {
     const identity = await ctx.auth.getUserIdentity();
-    let guest = !identity;
-    const installId = args.installId ?? '';
-    if (guest && !installId) {
-      throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use hosted parsing.' });
-    }
-    const validInstall = isGuestInstallId(installId);
-    if (guest && !validInstall) {
-      throw new ConvexError({ code: 'guest_invalid', message: 'Guest smart parsing could not identify this install.' });
-    }
-    if (guest && args.text.length > GUEST_INPUT_LIMIT) {
-      throw new ConvexError({ code: 'guest_input_limit', message: 'Guest smart parsing supports up to 1,024 characters. Shorten the input.' });
-    }
-    if (!args.text.trim() || args.text.length > DISCORD_TIMESTAMP_MAX_INPUT_CHARS || !args.requestId || args.requestId.length > 128) {
-      throw new ConvexError('Invalid temporal request.');
-    }
-    try { Temporal.Instant.from(args.now); }
-    catch { throw new ConvexError('Invalid reference time.'); }
-    try { new Intl.DateTimeFormat('en-US', { timeZone: args.tz }); }
-    catch { throw new ConvexError('Invalid timezone.'); }
-    const apiKey = process.env.OPENAI_API_KEY;
-    if (!apiKey) throw new ConvexError('Hosted parsing is not configured yet.');
-    const eligibleForGuestFallback = validInstall && args.text.length <= GUEST_INPUT_LIMIT;
-    const admit = async (useGuestQuota: boolean) => {
-      try {
-        return await admitWithConflictRetries(() => ctx.runMutation(internal.limits.admit, useGuestQuota ? { guestInstallId: installId } : {}));
-      } catch (error) {
-        if (error instanceof ConvexError) throw error;
-        if (error && typeof error === 'object' && 'data' in error && error.data && typeof error.data === 'object'
-          && 'code' in error.data && 'message' in error.data && typeof error.data.message === 'string'
-          && (error.data.code === 'sign_in_required' || error.data.code === 'rate_limited' || error.data.code === 'shared_limit' || error.data.code === 'account_daily_limit' || error.data.code === 'admission_unavailable')) {
-          throw new ConvexError({ code: error.data.code, message: error.data.message });
-        }
-        console.warn('Smart parsing admission failed', { name: error instanceof Error ? error.name : 'UnknownError' });
-        throw new ConvexError({ code: 'admission_unavailable', message: 'Smart parsing is temporarily unavailable. Try again shortly.' });
-      }
-    };
-    let admission;
-    try {
-      admission = await admit(guest);
-    } catch (error) {
-      const code = admissionCode(error);
-      if (guest || code !== 'account_daily_limit') throw error;
-      // Released clients recognize shared_limit. Keep the reason for guest-capable clients.
-      const accountLimit = new ConvexError({
-        code: 'shared_limit',
-        reason: 'account_daily_limit',
-        message: 'This account has reached its daily smart parsing limit. Try again tomorrow.',
-      });
-      if (!eligibleForGuestFallback) throw accountLimit;
-      try {
-        admission = await admit(true);
-        guest = true;
-      } catch (guestError) {
-        const guestCode = admissionCode(guestError);
-        if (guestCode === 'sign_in_required' || guestCode === 'rate_limited' || guestCode === 'shared_limit') throw accountLimit;
-        throw guestError;
-      }
-    }
+    const { apiKey, installId, eligibleForGuestFallback } = validateRequest(args, !identity);
+    const { guest, admission } = await admitParse(ctx, !identity, installId, eligibleForGuestFallback);
     const started = Date.now();
     const deadline = AbortSignal.timeout(30_000);
     let result: TemporalParseResponse | undefined;
-    let usageEvents = 0;
-    let inputTokens = 0;
-    let outputTokens = 0;
-    let usageComplete = true;
+    const usage = usageTracker();
     const guard: { limit?: GuestModelLimit } = {};
     const guestLimitError = () => new ConvexError({
       code: 'guest_model_limit',
@@ -165,46 +257,24 @@ export const parse = action({
         features: { planIr: true, deterministicPreflight: false, discordReferenceRouting: true },
         signal: deadline,
         deadlineMs: started + 30_000,
-        onModelUsage(usage) {
-          usageEvents += 1;
-          if (usage === null) usageComplete = false;
-          else { inputTokens += usage.inputTokens; outputTokens += usage.outputTokens; }
-        },
+        onModelUsage: usage.record,
       });
       deadline.throwIfAborted();
-      if (guard.limit && result.status !== 'needs_clarification' && (result.status !== 'resolved' || !result.validation.passed)) throw guestLimitError();
-      // Parser additions are private until explicitly included here and in the return validator.
-      return {status:result.status,confidence:result.confidence,method:result.method,assumptions:[],
-        ...(result.status==='resolved'?{
-          kind:result.kind??'instant',
-          ...(result.epoch===undefined?{}:{epoch:result.epoch}),
-          ...(result.suggestedFormatIndex===undefined?{}:{suggestedFormatIndex:result.suggestedFormatIndex}),
-          ...(result.range===undefined?{}:{range:publicRange(result.range)}),
-          ...(result.canonical===undefined?{}:{canonical:publicCanonical(result.canonical)}),
-        }:{}),
-        ...(result.status==='needs_clarification'?{
-          ...(result.clarificationQuestion===undefined?{}:{clarificationQuestion:result.clarificationQuestion}),
-          ...(result.clarificationAlternatives===undefined?{}:{clarificationAlternatives:result.clarificationAlternatives.map(publicAlternative)}),
-        }:{}),
-        ambiguity:result.validation.passed?[]:['Smart parsing could not verify this expression.'],
-        validation:{passed:result.validation.passed,checks:[],warnings:result.validation.passed?[]:['Smart parsing could not verify this expression.']},
-        debug:{model:MODEL,reasoningEffort:'low',ambiguousTimeZone:result.debug?.ambiguousTimeZone===true},
-      };
+      if (guard.limit && shouldReportLimit(result)) throw guestLimitError();
+      return publicResult(result);
     } catch (error) {
-      // Log diagnostic metadata without raw prompts, provider messages, or credentials.
-      console.error('Hosted parsing failed', { requestId: args.requestId, name: error instanceof Error ? error.name : 'UnknownError',
-        status: error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : null });
+      logParseError(args.requestId, error);
       if (deadline.aborted) throw new ConvexError({ code: 'parse_timeout', message: 'Smart parsing took too long. Try rewording the expression or choose the date and time.' });
       if (guard.limit) throw guestLimitError();
       throw new ConvexError('Hosted parsing is unavailable. Try again shortly.');
     } finally {
       const status = deadline.aborted ? 'timeout' : result?.status ?? 'error';
-      const tokens = {
-        inputTokens: usageEvents ? inputTokens : result?.debug?.inputTokens ?? 0,
-        outputTokens: usageEvents ? outputTokens : result?.debug?.outputTokens ?? 0,
-      };
+      const { usageComplete, ...tokens } = usage.totals(result);
       if (guest) {
-        console.info('Guest smart parse', { status, durationMs: Date.now() - started, ...tokens, limit: guard.limit, monthlyRemaining: admission?.remainingGuestRequests, usageComplete: result !== undefined && usageComplete });
+        console.info('Guest smart parse', {
+          status, durationMs: Date.now() - started, ...tokens, limit: guard.limit,
+          monthlyRemaining: admission?.remainingGuestRequests, usageComplete,
+        });
       }
       if (identity) {
         try {
@@ -212,7 +282,7 @@ export const parse = action({
             requestId: args.requestId, model: MODEL, status,
             durationMs: Date.now() - started, inputLength: args.text.length,
             ...tokens,
-            usageComplete: result !== undefined && usageComplete,
+            usageComplete,
           });
         } catch { console.warn('Could not record parsing usage', { requestId: args.requestId }); }
       }

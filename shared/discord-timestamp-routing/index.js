@@ -103,34 +103,19 @@ function classifyDiscordTimestampInput(text, options = {}) {
     return { ...withSignals, route: "direct_range", reason: "exact_timestamp_range" };
   }
 
-  if (references.length > 1) {
-    if (signals.includes("comparison")) {
-      return { ...withSignals, route: "clarify", reason: "unsupported_comparison", meaningfulResidue: true };
-    }
-    if (signals.includes("scheduling")) {
-      return { ...withSignals, route: "clarify", reason: "unsupported_scheduling", meaningfulResidue: true };
-    }
-    if (signals.includes("timezone") && !AFFIRMATIVE_TIMEZONE_CLOCK_CHANGE.test(text) && !AFFIRMATIVE_TIMEZONE_REFERENCE_RELATIONSHIP.test(text) && !AFFIRMATIVE_TIMEZONE_ENDPOINT_CLOCK_CHANGE.test(text)) {
-      return { ...withSignals, route: "clarify", reason: "unsupported_timezone_presentation", meaningfulResidue: true };
-    }
-    if (signals.includes("negation_or_correction")) {
-      return { ...withSignals, route: "clarify", reason: "negated_or_corrected_reference", meaningfulResidue: true };
-    }
-    if (signals.includes("conditional_or_uncertain")) {
-      return { ...withSignals, route: "clarify", reason: "conditional_or_uncertain_reference", meaningfulResidue: true };
-    }
-    if (contextClass === "url" || contextClass === "inline_code" || contextClass === "fenced_code" || contextClass === "quoted") {
-      return { ...withSignals, route: "clarify", reason: "ambiguous_code_or_url_context", meaningfulResidue: true };
-    }
-    if (REFERENCE_RELATIONSHIP.test(text)) {
-      if (inputLength > maxModelChars) {
-        return { ...withSignals, route: "reject", reason: "model_input_too_long", meaningfulResidue: true };
-      }
-      return { ...withSignals, route: "model", reason: "semantic_residue_requires_model", meaningfulResidue: true };
-    }
-    return { ...withSignals, route: "clarify", reason: "multiple_timestamps_without_relationship", meaningfulResidue: true };
-  }
+  if (references.length > 1) return classifyMultiple(text, withSignals, maxModelChars);
+  return classifySingle(text, withSignals, maxModelChars);
+}
 
+function classifyMultiple(text, withSignals, maxModelChars) {
+  const clarification = requiredClarification(text, withSignals);
+  if (clarification) return clarification;
+  if (REFERENCE_RELATIONSHIP.test(text)) return modelRoute(withSignals, maxModelChars);
+  return { ...withSignals, route: "clarify", reason: "multiple_timestamps_without_relationship", meaningfulResidue: true };
+}
+
+function classifySingle(text, withSignals, maxModelChars) {
+  const { references, contextClass } = withSignals;
   const reference = references[0];
   const residue = `${text.slice(0, reference.start)}${text.slice(reference.end)}`;
   if (HARMLESS_WRAPPER.test(residue) && contextClass !== "url") {
@@ -142,7 +127,17 @@ function classifyDiscordTimestampInput(text, options = {}) {
     };
   }
 
-  if (signals.includes("comparison") && !AFFIRMATIVE_BETWEEN_REFERENCE_CLOCK.test(text)) {
+  const clarification = requiredClarification(text, withSignals);
+  if (clarification) return clarification;
+  if (isAffirmativePresentationProse(text, reference, residue)) {
+    return { ...withSignals, route: "copied_prose", reason: "affirmative_presentation_prose", meaningfulResidue: true };
+  }
+  return modelRoute(withSignals, maxModelChars);
+}
+
+function requiredClarification(text, withSignals) {
+  const { signals, contextClass, references } = withSignals;
+  if (signals.includes("comparison") && (references.length > 1 || !AFFIRMATIVE_BETWEEN_REFERENCE_CLOCK.test(text))) {
     return { ...withSignals, route: "clarify", reason: "unsupported_comparison", meaningfulResidue: true };
   }
   if (signals.includes("scheduling")) {
@@ -157,15 +152,14 @@ function classifyDiscordTimestampInput(text, options = {}) {
   if (signals.includes("conditional_or_uncertain")) {
     return { ...withSignals, route: "clarify", reason: "conditional_or_uncertain_reference", meaningfulResidue: true };
   }
-  if (contextClass === "url" || contextClass === "inline_code" || contextClass === "fenced_code" || contextClass === "quoted") {
+  if (["url", "inline_code", "fenced_code", "quoted"].includes(contextClass)) {
     return { ...withSignals, route: "clarify", reason: "ambiguous_code_or_url_context", meaningfulResidue: true };
   }
+  return null;
+}
 
-  if (isAffirmativePresentationProse(text, reference, residue)) {
-    return { ...withSignals, route: "copied_prose", reason: "affirmative_presentation_prose", meaningfulResidue: true };
-  }
-
-  if (inputLength > maxModelChars) {
+function modelRoute(withSignals, maxModelChars) {
+  if (withSignals.inputLength > maxModelChars) {
     return { ...withSignals, route: "reject", reason: "model_input_too_long", meaningfulResidue: true };
   }
 
@@ -217,18 +211,19 @@ function contextAt(text, start, end) {
   if ((withoutFences.match(/(?<!\\)`/g)?.length ?? 0) % 2 === 1) {
     return "inline_code";
   }
+  return quotedReference(text, before, start, end) ? "quoted" : "plain";
+}
+
+function quotedReference(text, before, start, end) {
   const left = text.slice(0, start).trimEnd().slice(-1);
   const right = text.slice(end).trimStart().slice(0, 1);
-  if (
+  return (
     (left === '"' && right === '"')
     || (left === "'" && right === "'")
     || (left === "“" && right === "”")
     || (left === "‘" && right === "’")
     || isInsideQuote(before, text.slice(end))
-  ) {
-    return "quoted";
-  }
-  return "plain";
+  );
 }
 
 function isInsideQuote(before, after) {

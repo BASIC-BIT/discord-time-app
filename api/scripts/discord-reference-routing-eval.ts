@@ -67,7 +67,6 @@ async function main() {
       } : {}),
     });
     const durationMs = performance.now() - startedAt;
-    const offlineModelRoute = !endpointEnabled && evalCase.expectedRoute === 'model';
 
     if (process.env['TEMPORAL_EVAL_DEBUG_CASE'] === evalCase.id) {
       console.error(JSON.stringify({
@@ -80,48 +79,9 @@ async function main() {
       }, null, 2));
     }
 
-    assert.equal(
-      parsed.debug?.referenceRouting?.classifierVersion,
-      clientClassification.version,
-      `${evalCase.id}: classifier version agreement`,
-    );
-    assert.equal(
-      parsed.debug?.referenceRouting?.route,
-      clientClassification.route,
-      `${evalCase.id}: client/server route agreement`,
-    );
-    assert.equal(
-      parsed.debug?.referenceRouting?.reason,
-      clientClassification.reason,
-      `${evalCase.id}: client/server route reason agreement`,
-    );
-
-    if (
-      offlineModelRoute
-      && parsed.status === 'needs_clarification'
-      && evalCase.expected.status === 'needs_clarification'
-    ) {
-      assertParsed(evalCase, parsed, false);
-    } else if (offlineModelRoute) {
-      assert.equal(parsed.status, 'failed', `${evalCase.id}: offline model route must not resolve semantic residue`);
-    } else {
-      assertParsed(evalCase, parsed, endpointEnabled);
-    }
-
-    if (
-      clientClassification.meaningfulResidue
-      && parsed.status === 'resolved'
-      && parsed.range === undefined
-      && clientClassification.route === 'model'
-      && (evalCase.expected.status !== 'resolved'
-        || evalCase.expected.epoch !== clientClassification.references[0]?.epochSeconds)
-    ) {
-      assert.notEqual(
-        parsed.epoch,
-        clientClassification.references[0]?.epochSeconds,
-        `${evalCase.id}: bare-anchor fallback`,
-      );
-    }
+    assertClassifierAgreement(evalCase, parsed, clientClassification);
+    assertReferenceResult(evalCase, parsed, endpointEnabled);
+    assertNoBareAnchor(evalCase, parsed, clientClassification);
     assert.equal(durationMs < 5000, true, `${evalCase.id}: five-second SLO`);
 
     results.push({
@@ -130,10 +90,7 @@ async function main() {
       routeReason: clientClassification.reason,
       status: parsed.status,
       durationMs: Math.round(durationMs * 100) / 100,
-      modelCalls: parsed.debug?.modelCalls ?? 0,
-      inputTokens: parsed.debug?.inputTokens ?? 0,
-      outputTokens: parsed.debug?.outputTokens ?? 0,
-      estimatedCostUsd: parsed.debug?.estimatedCostUsd ?? 0,
+      ...modelUsage(parsed),
     });
   }
 
@@ -158,6 +115,68 @@ async function main() {
     estimatedCostUsd,
     routeCounts,
   }, null, 2));
+}
+
+type Parsed = Awaited<ReturnType<typeof parseTemporalExpression>>;
+type Classification = ReturnType<typeof classifyDiscordTimestampInput>;
+
+function assertClassifierAgreement(evalCase: TemporalEvalCase, parsed: Parsed, clientClassification: Classification): void {
+  assert.equal(
+    parsed.debug?.referenceRouting?.classifierVersion,
+    clientClassification.version,
+    `${evalCase.id}: classifier version agreement`,
+  );
+  assert.equal(
+    parsed.debug?.referenceRouting?.route,
+    clientClassification.route,
+    `${evalCase.id}: client/server route agreement`,
+  );
+  assert.equal(
+    parsed.debug?.referenceRouting?.reason,
+    clientClassification.reason,
+    `${evalCase.id}: client/server route reason agreement`,
+  );
+}
+
+function assertReferenceResult(evalCase: TemporalEvalCase, parsed: Parsed, endpointEnabled: boolean): void {
+  const offlineModelRoute = !endpointEnabled && evalCase.expectedRoute === 'model';
+  if (
+    offlineModelRoute
+    && parsed.status === 'needs_clarification'
+    && evalCase.expected.status === 'needs_clarification'
+  ) {
+    assertParsed(evalCase, parsed, false);
+  } else if (offlineModelRoute) {
+    assert.equal(parsed.status, 'failed', `${evalCase.id}: offline model route must not resolve semantic residue`);
+  } else {
+    assertParsed(evalCase, parsed, endpointEnabled);
+  }
+}
+
+function assertNoBareAnchor(evalCase: TemporalEvalCase, parsed: Parsed, clientClassification: Classification): void {
+  if (
+    clientClassification.meaningfulResidue
+    && parsed.status === 'resolved'
+    && parsed.range === undefined
+    && clientClassification.route === 'model'
+    && (evalCase.expected.status !== 'resolved'
+      || evalCase.expected.epoch !== clientClassification.references[0]?.epochSeconds)
+  ) {
+    assert.notEqual(
+      parsed.epoch,
+      clientClassification.references[0]?.epochSeconds,
+      `${evalCase.id}: bare-anchor fallback`,
+    );
+  }
+}
+
+function modelUsage(parsed: Parsed) {
+  return {
+    modelCalls: parsed.debug?.modelCalls ?? 0,
+    inputTokens: parsed.debug?.inputTokens ?? 0,
+    outputTokens: parsed.debug?.outputTokens ?? 0,
+    estimatedCostUsd: parsed.debug?.estimatedCostUsd ?? 0,
+  };
 }
 
 function assertParsed(

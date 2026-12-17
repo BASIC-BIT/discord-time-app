@@ -34,10 +34,14 @@ class PromptPresetTests(unittest.TestCase):
 
     def test_typescript_runtime_and_eval_prompts_match_python_presets(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
-        for relative_path in ["api/src/temporal/graph.ts", "api/scripts/temporal-model-eval.ts"]:
-            source = (repo_root / relative_path).read_text(encoding="utf-8")
-            for preset in ["minimal", "detailed"]:
-                self.assertIn(f"{preset}: '{PROMPT_PRESETS[preset]}'", source, f"{relative_path} {preset} prompt drifted")
+        contract = "api/src/temporal/graph/endpoint-contract.ts"
+        source = (repo_root / contract).read_text(encoding="utf-8")
+        for preset in ["minimal", "detailed"]:
+            self.assertIn(f"{preset}: '{PROMPT_PRESETS[preset]}'", source, f"{contract} {preset} prompt drifted")
+        for relative_path in ["api/src/temporal/graph/plan-endpoint.ts", "api/scripts/evaluation/endpoint.ts"]:
+            consumer = (repo_root / relative_path).read_text(encoding="utf-8")
+            self.assertIn("endpoint-contract'", consumer, relative_path)
+            self.assertIn("ENDPOINT_PLAN_INSTRUCTION_PRESETS[", consumer, relative_path)
 
     def test_compact_plan_preserves_explicit_presentation_format(self) -> None:
         compact = compact_plan({"label": "Shifted timestamp", "presentationFormat": "f", "steps": []})

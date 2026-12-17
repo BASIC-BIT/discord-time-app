@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as z from 'zod';
 import { TemporalRouterIrSchema, type TemporalRouterIr, type TemporalRouterReasonCode } from '../src/temporal/router-ir';
+import { countBy } from './evaluation/statistics';
 
 type RouterTrainingRow = {
   id: string;
@@ -190,14 +191,6 @@ function resolveApiPath(path: string): string {
 
 function splitList(value: string): string[] {
   return value.split(',').map((entry) => entry.trim()).filter((entry) => entry.length > 0);
-}
-
-function countBy(values: string[]): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const value of values) {
-    counts[value] = (counts[value] ?? 0) + 1;
-  }
-  return counts;
 }
 
 function unique<T>(values: T[]): T[] {

@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as z from 'zod';
+import { countBy } from './evaluation/statistics';
 import { TemporalRouterIrSchema, type TemporalRouterIr, type TemporalRouterRoute } from '../src/temporal/router-ir';
 
 type RouteSource = 'labels' | 'predictions' | 'oracle';
@@ -81,7 +82,6 @@ const RouterPredictionRowSchema = z.object({
 type EvalResult = z.infer<typeof EvalResultSchema>;
 type EvalReport = z.infer<typeof EvalReportSchema> & { sourcePath: string };
 type RouterRow = z.infer<typeof RouterRowSchema>;
-type RouterPredictionRow = z.infer<typeof RouterPredictionRowSchema>;
 
 const apiRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const defaultEvalInputs = [
@@ -176,8 +176,8 @@ function scoreCase(
   routerPredictions: Map<string, TemporalRouterIr>,
 ): CascadeCaseResult {
   const evalResults = groupedResults.get(caseId) ?? [];
-  const label = routerRows.get(caseId)?.output;
-  const first = evalResults[0];
+  const routerRow = routerRows.get(caseId);
+  const label = routerRow?.output;
   const route = routeForCase(caseId, evalResults, label, routerPredictions);
   const selected = selectForRoute(route.route, evalResults);
   const missingStrongEvidence = route.route === 'escalate_llm' && selected === undefined;
@@ -187,9 +187,7 @@ function scoreCase(
 
   return {
     caseId,
-    text: first?.text ?? routerRows.get(caseId)?.input.text ?? '',
-    category: first?.category ?? routerRows.get(caseId)?.evidence?.category ?? 'unknown',
-    required: first?.required ?? routerRows.get(caseId)?.evidence?.required ?? true,
+    ...caseDetails(evalResults[0], routerRow),
     routeSource,
     route: route.route,
     confidence: route.confidence,
@@ -202,6 +200,14 @@ function scoreCase(
     assumedPassed,
     missingStrongEvidence,
     wrongSingularAnswerRisk: selected === undefined ? false : isWrongSingularAnswerRisk(selected),
+  };
+}
+
+function caseDetails(first: EvalResult | undefined, row: RouterRow | undefined) {
+  return {
+    text: first?.text ?? row?.input.text ?? '',
+    category: first?.category ?? row?.evidence?.category ?? 'unknown',
+    required: first?.required ?? row?.evidence?.required ?? true,
   };
 }
 
@@ -383,14 +389,6 @@ function groupBy<T>(values: T[], keyForValue: (value: T) => string): Map<string,
 
 function unique<T>(values: T[]): T[] {
   return [...new Set(values)];
-}
-
-function countBy(values: string[]): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const value of values) {
-    counts[value] = (counts[value] ?? 0) + 1;
-  }
-  return counts;
 }
 
 function percentile(values: number[], fraction: number): number | undefined {

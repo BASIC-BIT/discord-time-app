@@ -157,7 +157,7 @@ PREWARM_CASES: list[tuple[str, int, dict[str, Any] | None]] = [
 
 
 def prewarm_user_content(text: str, routing_override: dict[str, Any] | None) -> str:
-    """Mirror formatEndpointPlanPrompt (api/src/temporal/graph.ts) for the chat format with the minimal preset."""
+    """Mirror formatEndpointPlanPrompt (api/src/temporal/graph/plan-endpoint.ts) for the chat format with the minimal preset."""
     length = len(text)
     routing: dict[str, Any] = {
         "contextClass": "plain",

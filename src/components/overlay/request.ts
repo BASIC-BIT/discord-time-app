@@ -1,0 +1,127 @@
+import { classifyDiscordTimestampInput } from '@hammer-overlay/discord-timestamp-routing';
+import { sendNotification } from '@tauri-apps/plugin-notification';
+import { createAPIClient, TimeParserAPIError, type ParseResponse } from '../../lib/api-client';
+import { canUseHostedFallback, parseHostedTime } from '../../lib/hosted-parser';
+import { parseFallback } from '../../lib/parse';
+
+export type ParseRequest = {
+  text: string;
+  timezone: string;
+  isFromClipboard: boolean;
+  requestId: string;
+  signal: AbortSignal;
+  referenceInstant: string;
+  deterministicPreflight: boolean;
+  discordReferenceRouting: boolean;
+  discordReferenceShadow: boolean;
+  useLlmParsing: boolean;
+  active: () => boolean;
+};
+
+type ParseEvents = {
+  setCanRetryFallback: (value: boolean) => void;
+  clearProgressTimers: () => void;
+  setParseProgressMessage: (message: string) => void;
+  setGenerationId: (value: string | null) => void;
+  setEndpointWarming: (value: boolean) => void;
+  setWarmingText: (value: string | null) => void;
+};
+
+export type ParseOutcome = {
+  result: ParseResponse | null;
+  apiError: Error | null;
+  canRetryClipboardWithCloud: boolean;
+};
+
+export function containsReference(text: string): boolean {
+  const referenceRouting = classifyDiscordTimestampInput(text);
+  return referenceRouting.references.length > 0 || referenceRouting.malformedCount > 0;
+}
+
+export async function requestParse(
+  apiClient: NonNullable<Awaited<ReturnType<typeof createAPIClient>>>,
+  request: ParseRequest,
+  events: ParseEvents,
+): Promise<ParseOutcome | undefined> {
+  const { text, timezone, signal, requestId, referenceInstant, deterministicPreflight, discordReferenceRouting, discordReferenceShadow, active } = request;
+  try {
+    const result = await apiClient.parseTime(text, timezone, signal, {
+      requestId,
+      now: referenceInstant,
+      deterministicPreflight,
+      discordReferenceRouting,
+      discordReferenceShadow,
+    });
+    if (!active()) return;
+    events.setGenerationId(result.generationId);
+    if (result.debug?.endpointWarming === true) {
+      events.setWarmingText(result.method.startsWith('agent+') ? null : text);
+      events.setEndpointWarming(true);
+    }
+    console.log("API Result: ", result);
+    return { result, apiError: null, canRetryClipboardWithCloud: false };
+  } catch (error) {
+    if (!active()) return;
+    if (error instanceof Error && error.name === 'AbortError') throw error;
+    if (!request.useLlmParsing || !canUseHostedFallback(error)) return failedRequest(error, events, false);
+    if (!request.isFromClipboard) return requestHostedParse(request, events, error);
+    events.setCanRetryFallback(true);
+    return failedRequest(error, events, true);
+  }
+}
+
+function failedRequest(error: unknown, events: ParseEvents, canRetryClipboardWithCloud: boolean): ParseOutcome {
+  const apiError = error instanceof Error ? error : new Error('Unknown API parsing error');
+  if (error instanceof TimeParserAPIError) events.setGenerationId(error.generationId ?? null);
+  console.error('API parsing failed:', error);
+  return { result: null, apiError, canRetryClipboardWithCloud };
+}
+
+async function requestHostedParse(request: ParseRequest, events: ParseEvents, fallbackError: TimeParserAPIError): Promise<ParseOutcome | undefined> {
+  const { text, timezone, referenceInstant, requestId, signal, active } = request;
+  const { clearProgressTimers, setParseProgressMessage, setGenerationId, setEndpointWarming, setCanRetryFallback } = events;
+const localMessage = fallbackError.message;
+clearProgressTimers();
+setParseProgressMessage('Preparing smart fallback');
+// Wait for a full second of idle input before starting uncancellable cloud work.
+await new Promise(resolve => window.setTimeout(resolve, 700));
+if (!active()) return;
+setParseProgressMessage('Parsing with smart fallback. This may take a few seconds');
+try {
+    const result = await parseHostedTime(text, timezone, referenceInstant, requestId, signal);
+    if (!active()) return;
+    if (!result) return failedRequest(fallbackError, events, false);
+    setGenerationId(result.generationId);
+    setEndpointWarming(fallbackError.endpointWarming);
+    events.setWarmingText(null);
+    return { result, apiError: null, canRetryClipboardWithCloud: false };
+  } catch (hostedError) {
+  if (hostedError instanceof Error && hostedError.name === 'AbortError') throw hostedError;
+  const failure = hostedError instanceof TimeParserAPIError ? hostedError : new TimeParserAPIError('Smart fallback is unavailable. Try again shortly.', 503);
+  const message = failure.code === 'sign_in_required' ? localMessage ?? failure.message : failure.message;
+    const error = new TimeParserAPIError(message, failure.status, failure.code, failure.alternatives, failure.generationId,
+      failure.endpointWarming, failure.llmFallbackAttempted, failure.ambiguousTimeZone, failure.offerSignIn);
+  setCanRetryFallback(failure.code !== 'parse_timeout' && (failure.code === 'rate_limited' || (failure.status ?? 0) >= 500));
+    return failedRequest(error, events, false);
+  }
+}
+
+export function requiresVerification(result: ParseResponse): boolean {
+  return !result.debug?.serverValidated && result.method === 'agent+plan' && result.kind !== 'time_range';
+}
+
+export function warnAboutCopiedResult(): void {
+  try {
+    sendNotification({ title: 'HammerOverlay', body: 'Heads up: that timestamp did not verify. Check it before sending.' });
+  } catch (notifyError) {
+    console.log('Verification toast failed:', notifyError);
+  }
+}
+
+export function shouldOfferSignIn(error: Error | null): boolean {
+  return error instanceof TimeParserAPIError && (error.code === 'sign_in_required' || !!error.offerSignIn);
+}
+
+export function offlineEstimate(text: string, hasClient: boolean, isFromClipboard: boolean, hasDiscordReference: boolean) {
+  return hasClient || isFromClipboard || hasDiscordReference ? null : parseFallback(text);
+}

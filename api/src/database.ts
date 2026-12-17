@@ -7,6 +7,40 @@ import { GenerationOutcomeRecord, GenerationRecord, UsageRecord } from './types'
 // can use its normal package-relative lookup, which needs separate JS files.
 declare const __HAMMER_SQLITE_ADDON__: string | undefined;
 
+function sqliteFlag(value: boolean | undefined): number | null {
+  if (value === undefined) return null;
+  return value ? 1 : 0;
+}
+
+function routingColumns(record: GenerationRecord) {
+  return [
+    record.classifierVersion ?? null,
+    record.route ?? null,
+    record.routeReason ?? null,
+    record.referenceCount ?? null,
+    record.malformedCount ?? null,
+    record.contextClass ?? null,
+    record.inputLengthBucket ?? null,
+    sqliteFlag(record.shadow),
+    sqliteFlag(record.legacyFirstMatchWouldResolve),
+    sqliteFlag(record.legacyFirstMatchWouldDiffer),
+  ];
+}
+
+function modelColumns(record: GenerationRecord) {
+  return [
+    record.modelName ?? null,
+    record.planOperations ?? null,
+    record.modelCalls ?? null,
+    record.inputTokens ?? null,
+    record.outputTokens ?? null,
+    record.estimatedCostUsd ?? null,
+    sqliteFlag(record.costEstimateConfigured),
+    sqliteFlag(record.validationPassed),
+    record.fallbackReason ?? null,
+  ];
+}
+
 /**
  * Database manager for usage logging
  * Uses better-sqlite3 for synchronous, high-performance SQLite operations
@@ -279,25 +313,8 @@ export class DatabaseManager {
         record.totalDurationMs ?? null,
         record.firstCorrectDurationMs ?? null,
         record.errorClass ?? null,
-        record.classifierVersion ?? null,
-        record.route ?? null,
-        record.routeReason ?? null,
-        record.referenceCount ?? null,
-        record.malformedCount ?? null,
-        record.contextClass ?? null,
-        record.inputLengthBucket ?? null,
-        record.shadow === undefined ? null : record.shadow ? 1 : 0,
-        record.legacyFirstMatchWouldResolve === undefined ? null : record.legacyFirstMatchWouldResolve ? 1 : 0,
-        record.legacyFirstMatchWouldDiffer === undefined ? null : record.legacyFirstMatchWouldDiffer ? 1 : 0,
-        record.modelName ?? null,
-        record.planOperations ?? null,
-        record.modelCalls ?? null,
-        record.inputTokens ?? null,
-        record.outputTokens ?? null,
-        record.estimatedCostUsd ?? null,
-        record.costEstimateConfigured === undefined ? null : record.costEstimateConfigured ? 1 : 0,
-        record.validationPassed === undefined ? null : record.validationPassed ? 1 : 0,
-        record.fallbackReason ?? null,
+        ...routingColumns(record),
+        ...modelColumns(record),
       );
     } catch (error) {
       console.error('Error logging generation:', error);

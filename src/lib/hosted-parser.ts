@@ -24,72 +24,65 @@ export function canUseHostedFallback(error: unknown): error is TimeParserAPIErro
     (error.endpointWarming || error.code === 'endpoint_plan_rejected');
 }
 
-export async function parseHostedTime(text: string, tz: string, now: string, requestId: string, signal: AbortSignal): Promise<ParseResponse | null> {
+interface HostedParseArgs {
+  text: string;
+  tz: string;
+  now: string;
+  requestId: string;
+}
+
+function checkCancelled(signal: AbortSignal) {
   if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
-  if (!hostedConfigured) throw new TimeParserAPIError('Smart fallback is not configured in this build.', 503);
-  const token = await getHostedAuthToken().catch(() => {
-    if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
-    throw new TimeParserAPIError('Could not refresh smart parsing sign-in. Please sign in again.', 401, 'sign_in_required');
-  });
-  if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
-  const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
-  if (token) client.setAuth(token);
-  // shortcut: Convex actions cannot be cancelled by the client; discard stale results and bound server work.
-  let onAbort: () => void = () => {};
-  const aborted = new Promise<never>((_, reject) => {
-    onAbort = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
-    signal.addEventListener('abort', onAbort, { once: true });
-    if (signal.aborted) onAbort();
-  });
-  const args = { text, tz, now, requestId };
-  const parse = async () => {
-    let installId: string | undefined;
-    if (!token) {
-      // Check the rollout switch before sending any expression or install ID.
-      const enabled = await client.query(api.limits.guestFallbackEnabled, {});
-      if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
-      if (!enabled) throw new TimeParserAPIError('Sign in to use smart parsing while guest access is disabled.', 401, 'sign_in_required');
-      installId = getGuestInstallId();
-      if (!installId) {
-        throw new TimeParserAPIError('Guest smart parsing could not save its install ID. You can sign in to continue.', 401, 'sign_in_required');
-      }
-    }
-    try {
-      return await client.action(api.temporal.parse, installId ? { ...args, installId } : args);
-    } catch (error) {
-      // The account cap is checked before any paid work. Only this rejection can use guest overflow.
-      if (!token || signal.aborted || !(error instanceof ConvexError) ||
-        typeof error.data !== 'object' || error.data?.code !== 'shared_limit' || error.data.reason !== 'account_daily_limit') throw error;
-      const overflowInstallId = getGuestInstallId();
-      if (!overflowInstallId) throw error;
-      return client.action(api.temporal.parse, { ...args, installId: overflowInstallId });
-    }
-  };
-  let result;
-  try { result = await Promise.race([parse(), aborted]); }
-  catch (error) {
-    if (error instanceof ConvexError && error.data && typeof error.data === 'object') {
-      const data = error.data as { code?: string; message?: string };
-      if (data.code === 'sign_in_required') throw new TimeParserAPIError(data.message ?? 'Please sign in again.', 401, 'sign_in_required');
-      if (data.code === 'rate_limited' || data.code === 'shared_limit') {
-        throw new TimeParserAPIError(data.message ?? 'Smart parsing is busy. Try again later.', 429,
-          data.code,
-          undefined, undefined, false, false, false, !token);
-      }
-      if (data.code === 'guest_input_limit' || data.code === 'guest_invalid' || data.code === 'guest_model_limit') {
-        throw new TimeParserAPIError(data.message ?? 'Guest smart parsing could not accept this input.', 400, data.code,
-          undefined, undefined, false, false, false, !token && data.code !== 'guest_invalid');
-      }
-      if (data.code === 'admission_unavailable') {
-        throw new TimeParserAPIError(data.message ?? 'Smart parsing is temporarily unavailable.', 503, data.code,
-          undefined, undefined, false, false, false, !token);
-      }
-      if (data.code === 'parse_timeout') throw new TimeParserAPIError(data.message ?? 'Smart parsing took too long.', 504, 'parse_timeout');
-    }
-    throw error;
+}
+
+function guestInstall(enabled: boolean) {
+  if (!enabled) throw new TimeParserAPIError('Sign in to use smart parsing while guest access is disabled.', 401, 'sign_in_required');
+  const installId = getGuestInstallId();
+  if (!installId) {
+    throw new TimeParserAPIError('Guest smart parsing could not save its install ID. You can sign in to continue.', 401, 'sign_in_required');
   }
-  finally { signal.removeEventListener('abort', onAbort); }
-  if (signal.aborted) throw new DOMException('The operation was aborted.', 'AbortError');
+  return installId;
+}
+
+async function requestHostedParse(client: ConvexHttpClient, args: HostedParseArgs, guest: boolean, signal: AbortSignal) {
+  let installId: string | undefined;
+  if (guest) {
+    // Check the rollout switch before sending any expression or install ID.
+    const enabled = await client.query(api.limits.guestFallbackEnabled, {});
+    checkCancelled(signal);
+    installId = guestInstall(enabled);
+  }
+  try {
+    return await client.action(api.temporal.parse, installId ? { ...args, installId } : args);
+  } catch (error) {
+    // The account cap is checked before any paid work. Only this rejection can use guest overflow.
+    if (guest || signal.aborted || !(error instanceof ConvexError) ||
+      typeof error.data !== 'object' || error.data?.code !== 'shared_limit' || error.data.reason !== 'account_daily_limit') throw error;
+    const overflowInstallId = getGuestInstallId();
+    if (!overflowInstallId) throw error;
+    return client.action(api.temporal.parse, { ...args, installId: overflowInstallId });
+  }
+}
+
+function hostedServiceError(data: { code?: string; message?: string }, guest: boolean) {
+  if (data.code === 'sign_in_required') return new TimeParserAPIError(data.message ?? 'Please sign in again.', 401, 'sign_in_required');
+  if (data.code === 'rate_limited' || data.code === 'shared_limit') {
+    return new TimeParserAPIError(data.message ?? 'Smart parsing is busy. Try again later.', 429,
+      data.code,
+      undefined, undefined, false, false, false, guest);
+  }
+  if (data.code === 'guest_input_limit' || data.code === 'guest_invalid' || data.code === 'guest_model_limit') {
+    return new TimeParserAPIError(data.message ?? 'Guest smart parsing could not accept this input.', 400, data.code,
+      undefined, undefined, false, false, false, guest && data.code !== 'guest_invalid');
+  }
+  if (data.code === 'admission_unavailable') {
+    return new TimeParserAPIError(data.message ?? 'Smart parsing is temporarily unavailable.', 503, data.code,
+      undefined, undefined, false, false, false, guest);
+  }
+  if (data.code === 'parse_timeout') return new TimeParserAPIError(data.message ?? 'Smart parsing took too long.', 504, 'parse_timeout');
+}
+
+function verifiedParse(result: Awaited<ReturnType<typeof requestHostedParse>>, requestId: string): ParseResponse {
   const hasResult = result.kind === 'time_range' ? result.range !== undefined : result.epoch !== undefined;
   if (result.status !== 'resolved' || !hasResult || !result.validation.passed) {
     throw new TimeParserAPIError(result.clarificationQuestion ?? 'Could not verify that time. Try adding a date or AM/PM.', 400,
@@ -101,4 +94,38 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
     confidence: result.confidence, method: result.method, canonical: result.canonical,
     debug: { serverValidated: true },
   };
+}
+
+export async function parseHostedTime(text: string, tz: string, now: string, requestId: string, signal: AbortSignal): Promise<ParseResponse | null> {
+  checkCancelled(signal);
+  if (!hostedConfigured) throw new TimeParserAPIError('Smart fallback is not configured in this build.', 503);
+  const token = await getHostedAuthToken().catch(() => {
+    checkCancelled(signal);
+    throw new TimeParserAPIError('Could not refresh smart parsing sign-in. Please sign in again.', 401, 'sign_in_required');
+  });
+  checkCancelled(signal);
+  const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
+  if (token) client.setAuth(token);
+  // shortcut: Convex actions cannot be cancelled by the client; discard stale results and bound server work.
+  let onAbort: () => void = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(new DOMException('The operation was aborted.', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  });
+  const args = { text, tz, now, requestId };
+  let result;
+  try {
+    result = await Promise.race([requestHostedParse(client, args, !token, signal), aborted]);
+  }
+  catch (error) {
+    if (error instanceof ConvexError && error.data && typeof error.data === 'object') {
+      const translated = hostedServiceError(error.data as { code?: string; message?: string }, !token);
+      if (translated) throw translated;
+    }
+    throw error;
+  }
+  finally { signal.removeEventListener('abort', onAbort); }
+  checkCancelled(signal);
+  return verifiedParse(result, requestId);
 }

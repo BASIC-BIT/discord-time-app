@@ -23,15 +23,7 @@ export function unsafeTemporalDiagnosticMismatch(
   parsed: DiagnosticParsed,
 ): boolean {
   if (parsed.status === 'resolved' || parsed.epoch !== undefined || parsed.range !== undefined) {
-    if (expected.status !== 'resolved') return true;
-    if (expected.range !== undefined) {
-      return parsed.kind !== 'time_range'
-        || parsed.range === undefined
-        || actualRangeKey(parsed.range) !== expectedRangeKey(expected.range);
-    }
-    return parsed.kind === 'time_range'
-      || parsed.range !== undefined
-      || parsed.epoch !== expected.epoch;
+    return unsafeResolvedValue(expected, parsed);
   }
 
   if (parsed.status !== 'needs_clarification') return false;
@@ -64,10 +56,22 @@ export function unsafeTemporalDiagnosticMismatch(
   return false;
 }
 
-function actualRangeKey(range: NonNullable<TemporalParseResponse['range']>): string {
+function unsafeResolvedValue(expected: DiagnosticExpectation, parsed: DiagnosticParsed): boolean {
+  if (expected.status !== 'resolved') return true;
+  if (expected.range !== undefined) {
+    return parsed.kind !== 'time_range'
+      || parsed.range === undefined
+      || actualRangeKey(parsed.range) !== expectedRangeKey(expected.range);
+  }
+  return parsed.kind === 'time_range'
+    || parsed.range !== undefined
+    || parsed.epoch !== expected.epoch;
+}
+
+export function actualRangeKey(range: NonNullable<TemporalParseResponse['range']>): string {
   return `${range.start.epoch}:${range.end.epoch}`;
 }
 
-function expectedRangeKey(range: ExpectedRange): string {
+export function expectedRangeKey(range: ExpectedRange): string {
   return `${range.startEpoch}:${range.endEpoch}`;
 }
