@@ -42,6 +42,29 @@ export async function checkPlanShape() {
   );
   assert.equal(selfReferentialResult.status, 'failed');
   assert.match(JSON.stringify(selfReferentialResult), /cyclic step dependency/);
+
+  const missingClock = await executeTemporalPlanPlannerOutput(
+    parseTemporalPlanPlannerOutput({
+      outcome: 'plans',
+      reason: 'No clock text.',
+      plans: [{
+        label: 'Missing clock',
+        finalStep: 1,
+        steps: [
+          { op: 'resolve_calendar_query', query: 'tomorrow' },
+          { op: 'resolve_clock_time' },
+        ],
+      }],
+    }),
+    { text: 'tomorrow at 8pm', calendarContext },
+    { implementations: createDeterministicTemporalToolImplementations() },
+  );
+  assert.equal(missingClock.status, 'failed');
+  assert.equal(missingClock.debug?.toolPasses, 0);
+  assert.deepEqual(missingClock.debug?.trace?.map((step) => step.name), [
+    'plan_ir_plan_failed',
+    'resolve_calendar_query',
+  ]);
 }
 
 export async function checkWeekdayAmbiguity() {

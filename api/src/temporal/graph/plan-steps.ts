@@ -7,7 +7,8 @@ import { formatClockMentionLabel } from './clock-mentions';
 import { nowMs, epochSecondsToIso, type TemporalGraphOptions } from './graph-context';
 import { planCandidateLineage, cleanDelta, type TemporalPlanStepOutput, type PlanCandidateOutput } from './plan-types';
 
-export async function executePlanStep(
+// Return the tool promise directly so a rejected step keeps its order against parallel tools.
+export function executePlanStep(
   step: TemporalPlanStep,
   stepIndex: number,
   executeStep: (stepIndex: number) => Promise<TemporalPlanStepOutput>,
@@ -28,13 +29,8 @@ export async function executePlanStep(
     case 'resolve_timezone':
       return executeTimeZoneStep(context);
     case 'resolve_clock_time':
+    case 'interpret_clock_phrase':
       return executeClockStep(context);
-    case 'interpret_clock_phrase': {
-      const time = requirePlanTime(step.time, step);
-      const output = { time, phrase: step.text ?? step.query, assumptions: step.assumptions };
-      record(output);
-      return { kind: 'time', time };
-    }
     case 'shift_datetime':
     case 'set_clock_time':
     case 'combine_date_time':
@@ -126,6 +122,12 @@ async function executeTimeZoneStep({ step, request, options, record }: PlanStepC
 }
 
 async function executeClockStep({ step, request, options, record }: PlanStepContext): Promise<TemporalPlanStepOutput> {
+  if (step.operation === 'interpret_clock_phrase') {
+    const time = requirePlanTime(step.time, step);
+    const output = { time, phrase: step.text ?? step.query, assumptions: step.assumptions };
+    record(output);
+    return { kind: 'time', time };
+  }
   if (step.options !== null) {
     const optionsOutput = await Promise.all(step.options.map(async (option) => {
       const resolved = await options.implementations.resolveClockTime({ text: option.text, calendarContext: request.calendarContext });
