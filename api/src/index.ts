@@ -127,6 +127,27 @@ const parseRequestSchema = {
   }
 } as const;
 
+const canonicalTimeSchema = {
+  type: 'object',
+  properties: {
+    isoInstant: { type: 'string' },
+    zonedDateTime: { type: 'string' },
+    timeZone: { type: 'string' },
+    precision: { type: 'string' },
+    weekday: { type: 'string' },
+  }
+} as const;
+
+const rangeEndpointSchema = {
+  type: 'object',
+  required: ['epoch', 'suggestedFormatIndex', 'canonical'],
+  properties: {
+    epoch: { type: 'number' },
+    suggestedFormatIndex: { type: 'number' },
+    canonical: canonicalTimeSchema
+  }
+} as const;
+
 const parseResponseSchema = {
   type: 'object',
   required: ['generationId', 'epoch', 'suggestedFormatIndex', 'confidence', 'method'],
@@ -139,57 +160,14 @@ const parseResponseSchema = {
       type: 'object',
       required: ['start', 'end', 'discord'],
       properties: {
-        start: {
-          type: 'object',
-          required: ['epoch', 'suggestedFormatIndex', 'canonical'],
-          properties: {
-            epoch: { type: 'number' },
-            suggestedFormatIndex: { type: 'number' },
-            canonical: {
-              type: 'object',
-              properties: {
-                isoInstant: { type: 'string' },
-                zonedDateTime: { type: 'string' },
-                timeZone: { type: 'string' },
-                precision: { type: 'string' },
-                weekday: { type: 'string' },
-              }
-            }
-          }
-        },
-        end: {
-          type: 'object',
-          required: ['epoch', 'suggestedFormatIndex', 'canonical'],
-          properties: {
-            epoch: { type: 'number' },
-            suggestedFormatIndex: { type: 'number' },
-            canonical: {
-              type: 'object',
-              properties: {
-                isoInstant: { type: 'string' },
-                zonedDateTime: { type: 'string' },
-                timeZone: { type: 'string' },
-                precision: { type: 'string' },
-                weekday: { type: 'string' },
-              }
-            }
-          }
-        },
+        start: rangeEndpointSchema,
+        end: rangeEndpointSchema,
         discord: { type: 'string' }
       }
     },
     confidence: { type: 'number' },
     method: { type: 'string' },
-    canonical: {
-      type: 'object',
-      properties: {
-        isoInstant: { type: 'string' },
-        zonedDateTime: { type: 'string' },
-        timeZone: { type: 'string' },
-        precision: { type: 'string' },
-        weekday: { type: 'string' },
-      }
-    },
+    canonical: canonicalTimeSchema,
     debug: {
       type: 'object',
       properties: {
@@ -304,16 +282,7 @@ const parseVerificationRequestSchema = {
     suggestedFormatIndex: { type: 'number', minimum: 0, maximum: 6 },
     confidence: { type: 'number', minimum: 0, maximum: 1 },
     method: { type: 'string' },
-    canonical: {
-      type: 'object',
-      properties: {
-        isoInstant: { type: 'string' },
-        zonedDateTime: { type: 'string' },
-        timeZone: { type: 'string' },
-        precision: { type: 'string' },
-        weekday: { type: 'string' },
-      }
-    }
+    canonical: canonicalTimeSchema
   }
 } as const;
 

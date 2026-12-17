@@ -13,3 +13,11 @@ export function percentile(values: number[], quantile: number): number {
   const index = Math.min(values.length - 1, Math.max(0, Math.ceil(values.length * quantile) - 1));
   return values[index] ?? 0;
 }
+
+export function unique<T>(values: T[]): T[] {
+  return [...new Set(values)];
+}
+
+export function isDefined<T>(value: T | undefined): value is T {
+  return value !== undefined;
+}

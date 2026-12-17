@@ -1,8 +1,9 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname } from 'node:path';
+import { resolveApiPath, splitList } from './script-options';
 import * as z from 'zod';
-import { countBy } from './evaluation/statistics';
+import { EvalReportSchema, EvalResultSchema } from './evaluation/report-input';
+import { countBy, isDefined, unique } from './evaluation/statistics';
 import { TemporalRouterIrSchema, type TemporalRouterIr, type TemporalRouterRoute } from '../src/temporal/router-ir';
 
 type RouteSource = 'labels' | 'predictions' | 'oracle';
@@ -35,29 +36,17 @@ type CascadeCaseResult = {
   wrongSingularAnswerRisk: boolean;
 };
 
-const EvalResultSchema = z.object({
-  runner: z.string(),
-  model: z.string(),
-  caseId: z.string(),
-  text: z.string(),
-  category: z.string().optional(),
-  required: z.boolean().optional(),
-  passed: z.boolean(),
-  status: z.string().optional(),
-  mismatch: z.string().optional(),
-  error: z.string().optional(),
+const TimedResultSchema = EvalResultSchema.extend({
   durationMs: z.number().optional(),
   metrics: z.object({
     firstCorrectDisplayMs: z.number().optional(),
     finalResponseMs: z.number().optional(),
   }).passthrough().optional(),
-}).passthrough();
+});
 
-const EvalReportSchema = z.object({
-  referenceInstant: z.string(),
-  timeZone: z.string(),
-  results: z.array(EvalResultSchema),
-}).passthrough();
+const TimedReportSchema = EvalReportSchema.extend({
+  results: z.array(TimedResultSchema),
+});
 
 const RouterRowSchema = z.object({
   id: z.string(),
@@ -79,11 +68,10 @@ const RouterPredictionRowSchema = z.object({
   predicted: z.unknown(),
 }).passthrough();
 
-type EvalResult = z.infer<typeof EvalResultSchema>;
-type EvalReport = z.infer<typeof EvalReportSchema> & { sourcePath: string };
+type EvalResult = z.infer<typeof TimedResultSchema>;
+type EvalReport = z.infer<typeof TimedReportSchema> & { sourcePath: string };
 type RouterRow = z.infer<typeof RouterRowSchema>;
 
-const apiRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const defaultEvalInputs = [
   'reports/temporal-ml/temporal-deterministic-expanded-eval.json',
   'reports/temporal-ml/temporal-trained-expanded-bounded-minimal-current-repeat-1-eval.json',
@@ -122,7 +110,7 @@ async function main() {
 }
 
 async function loadEvalReport(path: string): Promise<EvalReport> {
-  const parsed = EvalReportSchema.parse(JSON.parse(await readFile(path, 'utf8')));
+  const parsed = TimedReportSchema.parse(JSON.parse(await readFile(path, 'utf8')));
   return { ...parsed, sourcePath: path };
 }
 
@@ -350,16 +338,8 @@ function latencyForResult(result: EvalResult): number {
   return result.metrics?.firstCorrectDisplayMs ?? result.metrics?.finalResponseMs ?? result.durationMs ?? 0;
 }
 
-function resolveApiPath(path: string): string {
-  return isAbsolute(path) ? path : join(apiRoot, path);
-}
-
 function resolveOptionalApiPath(path: string | undefined): string | undefined {
   return path === undefined || path.trim().length === 0 ? undefined : resolveApiPath(path);
-}
-
-function splitList(value: string): string[] {
-  return value.split(',').map((entry) => entry.trim()).filter((entry) => entry.length > 0);
 }
 
 function parseRouteSource(value: string): RouteSource {
@@ -387,10 +367,6 @@ function groupBy<T>(values: T[], keyForValue: (value: T) => string): Map<string,
   return groups;
 }
 
-function unique<T>(values: T[]): T[] {
-  return [...new Set(values)];
-}
-
 function percentile(values: number[], fraction: number): number | undefined {
   if (values.length === 0) {
     return undefined;
@@ -409,10 +385,6 @@ function formatRatio(value: number | undefined): string {
 
 function formatMs(value: number | undefined): string {
   return value === undefined ? 'n/a' : `${Math.round(value)}ms`;
-}
-
-function isDefined<T>(value: T | undefined): value is T {
-  return value !== undefined;
 }
 
 main().catch((error: unknown) => {

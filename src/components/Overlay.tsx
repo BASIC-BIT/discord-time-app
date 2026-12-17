@@ -134,44 +134,28 @@ function Clarification({ view }: { view: OverlayView }) {
 
 function FormatList({ view }: { view: OverlayView }) {
   const { draft, epoch, range, selectedIndex, isBusy, handleCopy, handleRowMouseEnter } = view;
-  return (
-    <>
-      {draft === null && epoch !== null && range === null && (
-        <div className="results-section">
-          <div className="format-list">
-            {formats.map((_, index) => (
-              <Row
-                key={index}
-                epoch={epoch}
-                formatIndex={index}
-                isSelected={index === selectedIndex}
-                isTentative={isBusy && index === selectedIndex}
-                onCopyAndClose={() => handleCopy(index)}
-                onMouseEnter={() => handleRowMouseEnter(index)}
-              />
-            ))}
-          </div>
-        </div>
-      )}
+  const result = range ?? epoch;
+  if (draft !== null || result === null) return null;
 
-      {draft === null && range !== null && (
-        <div className="results-section">
-          <div className="format-list">
-            {rangeFormats.map((_, index) => (
-              <RangeRow
-                key={index}
-                range={range}
-                formatIndex={index}
-                isSelected={index === selectedIndex}
-                isTentative={isBusy && index === selectedIndex}
-                onCopyAndClose={() => handleCopy(index)}
-                onMouseEnter={() => handleRowMouseEnter(index)}
-              />
-            ))}
-          </div>
-        </div>
-      )}
-    </>
+  const isInstant = typeof result === 'number';
+  const choices = isInstant ? formats : rangeFormats;
+  return (
+    <div className="results-section" key={isInstant ? 'instant' : 'range'}>
+      <div className="format-list">
+        {choices.map((_, index) => {
+          const row = {
+            formatIndex: index,
+            isSelected: index === selectedIndex,
+            isTentative: isBusy && index === selectedIndex,
+            onCopyAndClose: () => handleCopy(index),
+            onMouseEnter: () => handleRowMouseEnter(index),
+          };
+          return isInstant
+            ? <Row key={index} epoch={result} {...row} />
+            : <RangeRow key={index} range={result} {...row} />;
+        })}
+      </div>
+    </div>
   );
 }
 

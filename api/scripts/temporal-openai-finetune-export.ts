@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+import { apiRoot, resolveApiPath, splitList } from './script-options';
 import { TemporalPlanPlannerSchema, type TemporalPlanPlannerOutput, type TemporalPlan, type TemporalPlanStep } from '../src/temporal/plan-ir';
 
 type TemporalIrTrainingRow = {
@@ -14,7 +14,6 @@ type TemporalIrTrainingRow = {
   output: TemporalPlanPlannerOutput;
 };
 
-const apiRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const defaultInput = join(apiRoot, 'reports', 'temporal-ml', 'temporal-ir-expanded.jsonl');
 const defaultOutput = join(apiRoot, 'reports', 'temporal-ml', 'temporal-openai-finetune.jsonl');
 const inputPath = resolveApiPath(process.env['TEMPORAL_OPENAI_FINETUNE_INPUT'] ?? defaultInput);
@@ -124,14 +123,6 @@ function compactStep(step: TemporalPlanStep) {
     compact.assumptions = step.assumptions;
   }
   return compact;
-}
-
-function resolveApiPath(path: string): string {
-  return isAbsolute(path) ? path : join(apiRoot, path);
-}
-
-function splitList(value: string): string[] {
-  return value.split(',').map((entry) => entry.trim()).filter((entry) => entry.length > 0);
 }
 
 function parseNonNegativeInt(value: string | undefined): number | undefined {

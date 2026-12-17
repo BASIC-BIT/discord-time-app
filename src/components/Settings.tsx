@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
+import { observeSettingsWindow } from './settingsWindow';
 import { HostedAccount } from './HostedAccount';
 
 interface AppSettings {
@@ -180,36 +180,7 @@ export function Settings({ onClose }: SettingsProps) {
     };
   }, []);
 
-  // Auto-resize window height based on content (only for settings window)
-  useLayoutEffect(() => {
-    const window = getCurrentWindow();
-    // Only resize if this is the settings window
-    if (window.label !== 'settings') return;
-    
-    const container = document.querySelector('.settings-container');
-    if (!container) return;
-    
-    const resizeWindow = () => {
-      const contentHeight = container.scrollHeight;
-      const finalHeight = contentHeight;
-      window.setSize(new LogicalSize(500, finalHeight)).catch(console.error);
-    };
-    
-    // Immediate resize for first render
-    resizeWindow();
-    
-    // Set up ResizeObserver for future content changes
-    const resizeObserver = new ResizeObserver(() => {
-      resizeWindow();
-    });
-    
-    resizeObserver.observe(container);
-    
-    // Cleanup observer
-    return () => {
-      resizeObserver.disconnect();
-    };
-  }, [loading, error, success, slmStatus, slmBusy]); // Resize when any state changes
+  useLayoutEffect(() => observeSettingsWindow('settings'), [loading, error, success, slmStatus, slmBusy]);
 
   const loadSettings = async () => {
     try {

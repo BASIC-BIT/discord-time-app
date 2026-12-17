@@ -215,6 +215,19 @@ export class TimeParserAPIClient {
     this.useNativeBridge = useNativeBridge;
   }
 
+  private jsonPost(body: object, signal?: AbortSignal): RequestInit {
+    return {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': this.apiKey,
+        'x-api-version': this.apiVersion,
+      },
+      body: JSON.stringify(body),
+      signal,
+    };
+  }
+
   /**
    * Parse time text using the backend API
    */
@@ -234,16 +247,7 @@ export class TimeParserAPIClient {
     }
 
     try {
-      const response = await fetchWithStartupRetry(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': this.apiKey,
-          'x-api-version': this.apiVersion,
-        },
-        body: JSON.stringify(request),
-        signal: abortSignal,
-      });
+      const response = await fetchWithStartupRetry(url, this.jsonPost(request, abortSignal));
 
       return parseResponse({
         ok: response.ok,
@@ -355,16 +359,7 @@ export class TimeParserAPIClient {
   }
 
   async recordOutcome(outcome: ParseOutcome, abortSignal?: AbortSignal): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/parse/outcome`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': this.apiKey,
-        'x-api-version': this.apiVersion,
-      },
-      body: JSON.stringify(outcome),
-      signal: abortSignal,
-    });
+    const response = await fetch(`${this.baseUrl}/parse/outcome`, this.jsonPost(outcome, abortSignal));
 
     if (!response.ok) {
       const errorData = await response.json() as ParseError;
@@ -373,16 +368,7 @@ export class TimeParserAPIClient {
   }
 
   async recordClientRoute(telemetry: ClientRouteTelemetry, abortSignal?: AbortSignal): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/parse/client-route`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': this.apiKey,
-        'x-api-version': this.apiVersion,
-      },
-      body: JSON.stringify(telemetry),
-      signal: abortSignal,
-    });
+    const response = await fetch(`${this.baseUrl}/parse/client-route`, this.jsonPost(telemetry, abortSignal));
     if (!response.ok) {
       const errorData = await response.json() as ParseError;
       throw new TimeParserAPIError(errorData.message || `API error: ${response.status}`, response.status, errorData.error);
@@ -390,16 +376,7 @@ export class TimeParserAPIClient {
   }
 
   async verifyParse(candidate: ParseVerificationRequest, abortSignal?: AbortSignal): Promise<ParseVerificationResponse> {
-    const response = await fetch(`${this.baseUrl}/parse/verify`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': this.apiKey,
-        'x-api-version': this.apiVersion,
-      },
-      body: JSON.stringify(candidate),
-      signal: abortSignal,
-    });
+    const response = await fetch(`${this.baseUrl}/parse/verify`, this.jsonPost(candidate, abortSignal));
 
     if (!response.ok) {
       const errorData = await response.json() as ParseError;

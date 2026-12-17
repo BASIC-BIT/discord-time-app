@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { getVersion } from '@tauri-apps/api/app';
-import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
+import { observeSettingsWindow } from './settingsWindow';
 
 interface UpdateCheckerProps {
   onClose: () => void;
@@ -83,36 +83,7 @@ export function UpdateChecker({ onClose }: UpdateCheckerProps) {
     return () => clearInterval(id);
   }, [busy]);
 
-  // Auto-resize window height based on content (only for updater window)
-  useLayoutEffect(() => {
-    const window = getCurrentWindow();
-    // Only resize if this is the updater window
-    if (window.label !== 'updater') return;
-    
-    const container = document.querySelector('.settings-container');
-    if (!container) return;
-    
-    const resizeWindow = () => {
-      const contentHeight = container.scrollHeight;
-      const finalHeight = contentHeight;
-      window.setSize(new LogicalSize(400, finalHeight)).catch(console.error);
-    };
-    
-    // Immediate resize for first render
-    resizeWindow();
-    
-    // Set up ResizeObserver for future content changes
-    const resizeObserver = new ResizeObserver(() => {
-      resizeWindow();
-    }); 
-    
-    resizeObserver.observe(container);
-    
-    // Cleanup observer
-    return () => {
-      resizeObserver.disconnect();
-    };
-  }, [status]); // Resize when state changes
+  useLayoutEffect(() => observeSettingsWindow('updater'), [status]);
 
   const checkForUpdates = async () => {
     setError(null);
