@@ -1,8 +1,10 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import * as z from 'zod';
+import { dirname, join } from 'node:path';
+import { apiRoot, resolveApiPath, splitList } from './script-options';
+import type * as z from 'zod';
+import { EvalReportSchema, type EvalResultSchema } from './evaluation/report-input';
 import { TemporalRouterIrSchema, type TemporalRouterIr, type TemporalRouterReasonCode } from '../src/temporal/router-ir';
+import { countBy, isDefined, unique } from './evaluation/statistics';
 
 type RouterTrainingRow = {
   id: string;
@@ -31,28 +33,8 @@ type RunnerEvidence = {
   models: string[];
 };
 
-const EvalResultSchema = z.object({
-  runner: z.string(),
-  model: z.string(),
-  caseId: z.string(),
-  text: z.string(),
-  category: z.string().optional(),
-  required: z.boolean().optional(),
-  passed: z.boolean(),
-  status: z.string().optional(),
-  mismatch: z.string().optional(),
-  error: z.string().optional(),
-}).passthrough();
-
-const EvalReportSchema = z.object({
-  referenceInstant: z.string(),
-  timeZone: z.string(),
-  results: z.array(EvalResultSchema),
-}).passthrough();
-
 type EvalResult = z.infer<typeof EvalResultSchema>;
 
-const apiRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const defaultEvalInput = join(apiRoot, 'reports', 'temporal-ml', 'temporal-trained-expanded-bounded-minimal-current-repeat-1-eval.json');
 const defaultOutput = join(apiRoot, 'reports', 'temporal-ml', 'temporal-router-ir-rows.jsonl');
 const evalInputPaths = splitList(process.env['TEMPORAL_ROUTER_EVAL_INPUTS'] ?? defaultEvalInput).map(resolveApiPath);
@@ -182,30 +164,6 @@ function summarizeRunner(results: EvalResult[]): RunnerEvidence {
     errors: unique(results.map((result) => result.error).filter(isDefined)),
     models: unique(results.map((result) => result.model)),
   };
-}
-
-function resolveApiPath(path: string): string {
-  return isAbsolute(path) ? path : join(apiRoot, path);
-}
-
-function splitList(value: string): string[] {
-  return value.split(',').map((entry) => entry.trim()).filter((entry) => entry.length > 0);
-}
-
-function countBy(values: string[]): Record<string, number> {
-  const counts: Record<string, number> = {};
-  for (const value of values) {
-    counts[value] = (counts[value] ?? 0) + 1;
-  }
-  return counts;
-}
-
-function unique<T>(values: T[]): T[] {
-  return [...new Set(values)];
-}
-
-function isDefined<T>(value: T | undefined): value is T {
-  return value !== undefined;
 }
 
 main().catch((error: unknown) => {

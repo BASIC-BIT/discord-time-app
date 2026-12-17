@@ -194,33 +194,49 @@ export function expandCompactTemporalPlanPlannerOutput(input: unknown): Temporal
       finalStep: plan.finalStep ?? null,
       startStep: plan.startStep ?? null,
       endStep: plan.endStep ?? null,
-      steps: plan.steps.map((step) => ({
-        operation: step.op,
-        query: step.query ?? null,
-        text: step.text ?? null,
-        options: step.options ?? null,
-        holidayName: step.holidayName ?? null,
-        weekday: step.weekday ?? null,
-        weekdayAnchor: step.weekdayAnchor ?? null,
-        year: step.year ?? null,
-        baseStep: step.baseStep ?? null,
-        time: step.time ?? null,
-        timeStep: step.timeStep ?? null,
-        timeZoneStep: step.timeZoneStep ?? null,
-        delta: {
-          years: step.delta?.years ?? null,
-          months: step.delta?.months ?? null,
-          weeks: step.delta?.weeks ?? null,
-          days: step.delta?.days ?? null,
-          hours: step.delta?.hours ?? null,
-          minutes: step.delta?.minutes ?? null,
-        },
-        isoInstant: step.isoInstant ?? null,
-        epochSeconds: step.epochSeconds ?? null,
-        timeZone: step.timeZone ?? null,
-        precision: step.precision ?? null,
-        assumptions: step.assumptions ?? [],
-      })),
+      steps: plan.steps.map(expandCompactStep),
     })),
   });
+}
+
+type CompactStep = z.infer<typeof CompactTemporalPlanStepSchema>;
+
+function expandCompactStep(step: CompactStep): TemporalPlanStep {
+  return {
+    ...expandOperands(step),
+    baseStep: step.baseStep ?? null,
+    time: step.time ?? null,
+    timeStep: step.timeStep ?? null,
+    timeZoneStep: step.timeZoneStep ?? null,
+    delta: expandDelta(step.delta),
+    isoInstant: step.isoInstant ?? null,
+    epochSeconds: step.epochSeconds ?? null,
+    timeZone: step.timeZone ?? null,
+    precision: step.precision ?? null,
+    assumptions: step.assumptions ?? [],
+  };
+}
+
+function expandOperands(step: CompactStep) {
+  return {
+    operation: step.op,
+    query: step.query ?? null,
+    text: step.text ?? null,
+    options: step.options ?? null,
+    holidayName: step.holidayName ?? null,
+    weekday: step.weekday ?? null,
+    weekdayAnchor: step.weekdayAnchor ?? null,
+    year: step.year ?? null,
+  };
+}
+
+function expandDelta(delta: CompactStep['delta']) {
+  return {
+    years: delta?.years ?? null,
+    months: delta?.months ?? null,
+    weeks: delta?.weeks ?? null,
+    days: delta?.days ?? null,
+    hours: delta?.hours ?? null,
+    minutes: delta?.minutes ?? null,
+  };
 }

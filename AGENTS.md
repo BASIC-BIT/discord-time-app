@@ -48,3 +48,15 @@ Promotion note: async training convention promoted from chat/session memory to r
 - If the user gives an arbitrary failing temporal phrase while SLM experimentation is active, treat it as research signal. The correct stopping point may be a documented failure plus proposed data/training/model next steps, not a code patch that hides the failure behind deterministic fallback.
 
 Promotion note: SLM experiment discipline promoted from chat/session memory to repo `AGENTS.md` on 2026-06-02; source is the user's explicit correction after a proposed bare-number deterministic guard plus `basics-agentic-dogfooding/docs/agentic/autoresearch-eval-loop.md`; current tier was chat/session memory, target tier is repo guidance, reason is preventing repeated agent hill-climbing that invalidates the SLM experiment, over-promotion cost is six visible bullets for all repo agents, demotion path is moving the longer experimental-loop detail to `docs/temporal-ml-experiment-plan.md` if this becomes too noisy, verification signal is future SLM misses being handled with data/eval/training or documented experiment decisions before deterministic bypasses are added.
+
+## Code quality ratchet
+
+[The PR check](.github/workflows/code-quality.yml) compares authored JavaScript and TypeScript,
+including tests, with the merge base. [Repository policy](quality-ratchet.json) sets the file
+limit at 1,000 lines, both complexity limits at 15 and duplication at 8 lines and 50 tokens.
+
+Follow the [refactor guide](https://github.com/BASIC-BIT/quality-ratchet/blob/394db0993b260c864603507c87fad991512d2d63/.agents/skills/quality-refactor/SKILL.md)
+when a check flags a change. For a file at 1,000 lines or more, split by responsibility and
+keep each resulting file below 800 lines. Preserve case names and assertions when sharing
+fixtures. Use the [pinned CLI](https://github.com/BASIC-BIT/quality-ratchet/blob/394db0993b260c864603507c87fad991512d2d63/docs/local-use.md)
+to run `report-refactors` on committed code or `check` on a local change.

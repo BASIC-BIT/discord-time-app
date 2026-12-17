@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { getCurrentWindow, LogicalSize } from '@tauri-apps/api/window';
+import { observeSettingsWindow } from './settingsWindow';
 import { HostedAccount } from './HostedAccount';
 
 interface AppSettings {
@@ -82,6 +82,79 @@ interface SettingsProps {
   onClose: () => void;
 }
 
+interface SlmStatusProps {
+  slmStatus: LocalSlmStatus | null;
+  hostedSelected: boolean;
+  settingsDirty: boolean;
+}
+
+function SlmDetails({ slmStatus }: Pick<SlmStatusProps, 'slmStatus'>) {
+  return (
+    <>
+      {slmStatus?.mode === 'hosted' && <div className="local-slm-detail">Endpoint: {slmStatus.endpointBaseUrl}</div>}
+      {slmStatus?.mode === 'hosted' && <div className="local-slm-detail">Model: {slmStatus.model}</div>}
+      {slmStatus?.mode !== 'hosted' && slmStatus?.installRoot && <div className="local-slm-detail">Install root: {slmStatus.installRoot}</div>}
+      {slmStatus?.launcherPath && <div className="local-slm-detail">Launcher: {slmStatus.launcherPath}</div>}
+      {slmStatus?.adapterPath && <div className="local-slm-detail">Adapter: {slmStatus.adapterPath}</div>}
+      {slmStatus?.dockerImage && <div className="local-slm-detail">Docker image: {slmStatus.dockerImage}</div>}
+    </>
+  );
+}
+
+function SlmCheck({ label, ready, available = 'installed' }: {
+  label: string;
+  ready: boolean;
+  available?: string;
+}) {
+  return <span className={ready ? 'local-slm-check-ok' : 'local-slm-check-missing'}>{label}: {ready ? available : 'missing'}</span>;
+}
+
+function SlmChecks({ slmStatus, hostedSelected }: Omit<SlmStatusProps, 'settingsDirty'>) {
+  return (
+    <>
+      {slmStatus?.mode === 'hosted' && (
+        <div className="local-slm-checks">
+          <span className="local-slm-check-ok">Endpoint: configured</span>
+          <SlmCheck label="API key" ready={slmStatus.apiKeyConfigured} available="configured" />
+        </div>
+      )}
+      {slmStatus && slmStatus.mode !== 'hosted' && !hostedSelected && (
+        <div className="local-slm-checks">
+          <SlmCheck label="Runtime files" ready={slmStatus.runtimeInstalled} />
+          <SlmCheck label="Model" ready={slmStatus.adapterInstalled} />
+          {slmStatus.ready ? (
+            <span className="local-slm-check-ok">Endpoint: ready</span>
+          ) : (
+            <>
+              <SlmCheck label="Docker" ready={slmStatus.dockerAvailable} available="available" />
+              <SlmCheck label="Image" ready={slmStatus.dockerImageInstalled} />
+            </>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function SlmStatus({ slmStatus, hostedSelected, settingsDirty }: SlmStatusProps) {
+  return (
+    <div className={`local-slm-status local-slm-status-${slmStatus?.state ?? 'unknown'}`}>
+      <div>
+        <strong>Status:</strong> {slmStatus?.state ?? 'unknown'}
+      </div>
+      <div>{slmStatus?.message ?? 'Status has not loaded yet.'}</div>
+      {hostedSelected && slmStatus?.mode === 'local' && !settingsDirty && (
+        <div className="local-slm-detail">Hosted endpoint is not available (no URL and key in this build, or not https), so SLM parsing is off.</div>
+      )}
+      <SlmDetails slmStatus={slmStatus} />
+      <SlmChecks slmStatus={slmStatus} hostedSelected={hostedSelected} />
+      {settingsDirty && (
+        <div className="local-slm-detail">Save settings before installing, pulling, or starting so those actions use the values shown here.</div>
+      )}
+    </div>
+  );
+}
+
 export function Settings({ onClose }: SettingsProps) {
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
   const [persistedSettings, setPersistedSettings] = useState<AppSettings>(defaultSettings);
@@ -107,36 +180,7 @@ export function Settings({ onClose }: SettingsProps) {
     };
   }, []);
 
-  // Auto-resize window height based on content (only for settings window)
-  useLayoutEffect(() => {
-    const window = getCurrentWindow();
-    // Only resize if this is the settings window
-    if (window.label !== 'settings') return;
-    
-    const container = document.querySelector('.settings-container');
-    if (!container) return;
-    
-    const resizeWindow = () => {
-      const contentHeight = container.scrollHeight;
-      const finalHeight = contentHeight;
-      window.setSize(new LogicalSize(500, finalHeight)).catch(console.error);
-    };
-    
-    // Immediate resize for first render
-    resizeWindow();
-    
-    // Set up ResizeObserver for future content changes
-    const resizeObserver = new ResizeObserver(() => {
-      resizeWindow();
-    });
-    
-    resizeObserver.observe(container);
-    
-    // Cleanup observer
-    return () => {
-      resizeObserver.disconnect();
-    };
-  }, [loading, error, success, slmStatus, slmBusy]); // Resize when any state changes
+  useLayoutEffect(() => observeSettingsWindow('settings'), [loading, error, success, slmStatus, slmBusy]);
 
   const loadSettings = async () => {
     try {
@@ -582,44 +626,7 @@ export function Settings({ onClose }: SettingsProps) {
             </div>
             </>
             )}
-            <div className={`local-slm-status local-slm-status-${slmStatus?.state ?? 'unknown'}`}>
-              <div>
-                <strong>Status:</strong> {slmStatus?.state ?? 'unknown'}
-              </div>
-              <div>{slmStatus?.message ?? 'Status has not loaded yet.'}</div>
-              {hostedSelected && slmStatus?.mode === 'local' && !settingsDirty && (
-                <div className="local-slm-detail">Hosted endpoint is not available (no URL and key in this build, or not https), so SLM parsing is off.</div>
-              )}
-              {slmStatus?.mode === 'hosted' && <div className="local-slm-detail">Endpoint: {slmStatus.endpointBaseUrl}</div>}
-              {slmStatus?.mode === 'hosted' && <div className="local-slm-detail">Model: {slmStatus.model}</div>}
-              {slmStatus?.mode !== 'hosted' && slmStatus?.installRoot && <div className="local-slm-detail">Install root: {slmStatus.installRoot}</div>}
-              {slmStatus?.launcherPath && <div className="local-slm-detail">Launcher: {slmStatus.launcherPath}</div>}
-              {slmStatus?.adapterPath && <div className="local-slm-detail">Adapter: {slmStatus.adapterPath}</div>}
-              {slmStatus?.dockerImage && <div className="local-slm-detail">Docker image: {slmStatus.dockerImage}</div>}
-              {slmStatus?.mode === 'hosted' && (
-                <div className="local-slm-checks">
-                  <span className="local-slm-check-ok">Endpoint: configured</span>
-                  <span className={slmStatus.apiKeyConfigured ? 'local-slm-check-ok' : 'local-slm-check-missing'}>API key: {slmStatus.apiKeyConfigured ? 'configured' : 'missing'}</span>
-                </div>
-              )}
-              {slmStatus && slmStatus.mode !== 'hosted' && !hostedSelected && (
-                <div className="local-slm-checks">
-                  <span className={slmStatus.runtimeInstalled ? 'local-slm-check-ok' : 'local-slm-check-missing'}>Runtime files: {slmStatus.runtimeInstalled ? 'installed' : 'missing'}</span>
-                  <span className={slmStatus.adapterInstalled ? 'local-slm-check-ok' : 'local-slm-check-missing'}>Model: {slmStatus.adapterInstalled ? 'installed' : 'missing'}</span>
-                  {slmStatus.ready ? (
-                    <span className="local-slm-check-ok">Endpoint: ready</span>
-                  ) : (
-                    <>
-                      <span className={slmStatus.dockerAvailable ? 'local-slm-check-ok' : 'local-slm-check-missing'}>Docker: {slmStatus.dockerAvailable ? 'available' : 'missing'}</span>
-                      <span className={slmStatus.dockerImageInstalled ? 'local-slm-check-ok' : 'local-slm-check-missing'}>Image: {slmStatus.dockerImageInstalled ? 'installed' : 'missing'}</span>
-                    </>
-                  )}
-                </div>
-              )}
-              {settingsDirty && (
-                <div className="local-slm-detail">Save settings before installing, pulling, or starting so those actions use the values shown here.</div>
-              )}
-            </div>
+            <SlmStatus slmStatus={slmStatus} hostedSelected={hostedSelected} settingsDirty={settingsDirty} />
             <div className="local-slm-actions">
               <button className="secondary-button" onClick={() => void refreshSlmStatus()} disabled={slmBusy}>
                 Refresh

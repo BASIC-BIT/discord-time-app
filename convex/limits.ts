@@ -1,5 +1,5 @@
 import { ConvexError, v } from 'convex/values';
-import { internalMutation, query } from './_generated/server';
+import { internalMutation, query, type MutationCtx } from './_generated/server';
 import { components } from './_generated/api';
 import { RateLimiter, MINUTE, DAY } from '@convex-dev/rate-limiter';
 
@@ -35,6 +35,65 @@ function rejectGuestQuota(tier: string, code: 'rate_limited' | 'shared_limit', m
   throw new ConvexError({ code, message });
 }
 
+async function checkInstallQuota(ctx: MutationCtx, guestInstallId: string) {
+  const install = await rateLimiter.limit(ctx, 'guestInstallDaily', { key: guestInstallId });
+  if (!install.ok) {
+    rejectGuestQuota('install_daily', 'shared_limit', 'This install has reached its daily smart parsing limit. Try again tomorrow.');
+  }
+  const burst = await rateLimiter.limit(ctx, 'guestBurst', { key: guestInstallId });
+  if (!burst.ok) {
+    rejectGuestQuota('install_burst', 'rate_limited', 'Smart parsing is busy. Wait a few seconds, then try again.');
+  }
+}
+
+async function reserveGuestRequest(ctx: MutationCtx, monthlyLimit: number) {
+  const month = new Date().toISOString().slice(0, 7);
+  const [budget, duplicate] = await ctx.db.query('guestBudget').withIndex('by_month', q => q.eq('month', month)).take(2);
+  if (duplicate) {
+    console.warn('guest_monthly_budget_duplicate', { month });
+    throw new ConvexError({ code: 'admission_unavailable', message: 'Smart parsing is temporarily unavailable. Try again shortly.' });
+  }
+  const daily = await rateLimiter.limit(ctx, 'guestDaily');
+  const sharedMessage = 'Smart parsing has reached its shared guest limit. Try again later.';
+  if ((budget?.requests ?? 0) >= monthlyLimit) rejectGuestQuota('monthly_budget', 'shared_limit', sharedMessage);
+  if (!daily.ok) rejectGuestQuota('global_daily', 'shared_limit', sharedMessage);
+
+  const globalBurst = await rateLimiter.limit(ctx, 'guestGlobalBurst');
+  const monthlyPace = await rateLimiter.limit(ctx, 'guestMonthlyPace', {
+    config: {
+      kind: 'token bucket',
+      rate: monthlyLimit,
+      period: 31 * DAY,
+      capacity: Math.min(100, Math.max(10, Math.ceil(monthlyLimit / 31))),
+    },
+  });
+  if (!monthlyPace.ok) {
+    rejectGuestQuota('monthly_pace', 'shared_limit', 'Smart parsing has reached its guest budget pace limit. Try again later.');
+  }
+  if (!globalBurst.ok) {
+    rejectGuestQuota('global_burst', 'shared_limit', sharedMessage);
+  }
+  const requests = (budget?.requests ?? 0) + 1;
+  if (budget) await ctx.db.patch(budget._id, { requests });
+  else await ctx.db.insert('guestBudget', { month, requests });
+  if (requests === monthlyLimit) console.info('guest_monthly_allowance_exhausted', { month });
+  return monthlyLimit - requests;
+}
+
+async function admitGuest(ctx: MutationCtx, guestInstallId: string | undefined, monthlyLimit: number) {
+  if (!guestInstallId) throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use hosted parsing.' });
+  if (!monthlyLimit) {
+    throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use smart parsing while guest access is disabled.' });
+  }
+  await checkInstallQuota(ctx, guestInstallId);
+  const remainingGuestRequests = await reserveGuestRequest(ctx, monthlyLimit);
+  const lastSeenAt = Date.now();
+  const guest = await ctx.db.query('guestInstalls').withIndex('by_install', q => q.eq('installId', guestInstallId)).unique();
+  if (guest) await ctx.db.patch(guest._id, { lastSeenAt });
+  else await ctx.db.insert('guestInstalls', { installId: guestInstallId, lastSeenAt });
+  return { remainingGuestRequests };
+}
+
 export const admit = internalMutation({
   args: { guestInstallId: v.optional(v.string()) },
   returns: v.union(v.null(), v.object({ remainingGuestRequests: v.number() })),
@@ -43,52 +102,7 @@ export const admit = internalMutation({
     const identity = await ctx.auth.getUserIdentity();
     const monthlyLimit = configuredGuestLimit();
     if (guestInstallId || !identity) {
-      if (!guestInstallId) throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use hosted parsing.' });
-      if (!monthlyLimit) {
-        throw new ConvexError({ code: 'sign_in_required', message: 'Sign in to use smart parsing while guest access is disabled.' });
-      }
-      const install = await rateLimiter.limit(ctx, 'guestInstallDaily', { key: guestInstallId });
-      if (!install.ok) {
-        rejectGuestQuota('install_daily', 'shared_limit', 'This install has reached its daily smart parsing limit. Try again tomorrow.');
-      }
-      const burst = await rateLimiter.limit(ctx, 'guestBurst', { key: guestInstallId });
-      if (!burst.ok) {
-        rejectGuestQuota('install_burst', 'rate_limited', 'Smart parsing is busy. Wait a few seconds, then try again.');
-      }
-      const month = new Date().toISOString().slice(0, 7);
-      const [budget, duplicate] = await ctx.db.query('guestBudget').withIndex('by_month', q => q.eq('month', month)).take(2);
-      if (duplicate) {
-        console.warn('guest_monthly_budget_duplicate', { month });
-        throw new ConvexError({ code: 'admission_unavailable', message: 'Smart parsing is temporarily unavailable. Try again shortly.' });
-      }
-      const daily = await rateLimiter.limit(ctx, 'guestDaily');
-      const sharedMessage = 'Smart parsing has reached its shared guest limit. Try again later.';
-      if ((budget?.requests ?? 0) >= monthlyLimit) rejectGuestQuota('monthly_budget', 'shared_limit', sharedMessage);
-      if (!daily.ok) rejectGuestQuota('global_daily', 'shared_limit', sharedMessage);
-
-      const globalBurst = await rateLimiter.limit(ctx, 'guestGlobalBurst');
-      const monthlyPace = await rateLimiter.limit(ctx, 'guestMonthlyPace', {
-        config: {
-          kind: 'token bucket',
-          rate: monthlyLimit,
-          period: 31 * DAY,
-          capacity: Math.min(100, Math.max(10, Math.ceil(monthlyLimit / 31))),
-        },
-      });
-      if (!monthlyPace.ok) {
-        rejectGuestQuota('monthly_pace', 'shared_limit', 'Smart parsing has reached its guest budget pace limit. Try again later.');
-      }
-      if (!globalBurst.ok) {
-        rejectGuestQuota('global_burst', 'shared_limit', sharedMessage);
-      }
-      if (budget) await ctx.db.patch(budget._id, { requests: budget.requests + 1 });
-      else await ctx.db.insert('guestBudget', { month, requests: 1 });
-      if ((budget?.requests ?? 0) + 1 === monthlyLimit) console.info('guest_monthly_allowance_exhausted', { month });
-      const lastSeenAt = Date.now();
-      const guest = await ctx.db.query('guestInstalls').withIndex('by_install', q => q.eq('installId', guestInstallId)).unique();
-      if (guest) await ctx.db.patch(guest._id, { lastSeenAt });
-      else await ctx.db.insert('guestInstalls', { installId: guestInstallId, lastSeenAt });
-      return { remainingGuestRequests: monthlyLimit - (budget?.requests ?? 0) - 1 };
+      return admitGuest(ctx, guestInstallId, monthlyLimit);
     }
     const limit = await rateLimiter.limit(ctx, 'fallback', { key: identity.tokenIdentifier });
     if (!limit.ok) throw new ConvexError({ code: 'rate_limited', message: 'Smart parsing is busy. Wait a few seconds, then try again.' });

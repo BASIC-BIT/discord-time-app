@@ -1,18 +1,27 @@
-import 'dotenv/config'; // Load .env file
-import Fastify from 'fastify';
+import 'dotenv/config';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
+import { DISCORD_TIMESTAMP_MAX_INPUT_CHARS } from '@hammer-overlay/discord-timestamp-routing';
 import { Temporal } from '@js-temporal/polyfill';
-import { createHmac, randomUUID } from 'node:crypto';
-import { classifyDiscordTimestampInput, DISCORD_TIMESTAMP_MAX_INPUT_CHARS } from '@hammer-overlay/discord-timestamp-routing';
+import Fastify, { type FastifyReply, type FastifyBaseLogger } from 'fastify';
+import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
-import { ClientRouteTelemetryRequest, ParseOutcomeRequest, ParseRequest, ParseVerificationRequest, ErrorResponse, API_VERSION, REQUIRED_HEADERS } from './types';
 import { config } from './config';
 import { db, getDatabase } from './database';
+import { prepareParseInput, parseFailure, parseSuccess } from './parse-contract';
+import { logTemporalGeneration, logParseResult, hashInputText } from './parse-telemetry';
 import { parseTemporalExpression } from './temporal';
-import { TemporalCancellationError } from './temporal/graph';
 import { PlanIrEndpointWarmth } from './temporal/endpoint-warmth';
-import type { TemporalParseResponse } from './temporal/types';
+import { TemporalCancellationError } from './temporal/graph';
+import {
+  ErrorResponse,
+  REQUIRED_HEADERS,
+  API_VERSION,
+  ParseRequest,
+  ParseVerificationRequest,
+  ParseOutcomeRequest,
+  ClientRouteTelemetryRequest,
+} from './types';
 
 /**
  * Create Fastify server instance
@@ -118,6 +127,27 @@ const parseRequestSchema = {
   }
 } as const;
 
+const canonicalTimeSchema = {
+  type: 'object',
+  properties: {
+    isoInstant: { type: 'string' },
+    zonedDateTime: { type: 'string' },
+    timeZone: { type: 'string' },
+    precision: { type: 'string' },
+    weekday: { type: 'string' },
+  }
+} as const;
+
+const rangeEndpointSchema = {
+  type: 'object',
+  required: ['epoch', 'suggestedFormatIndex', 'canonical'],
+  properties: {
+    epoch: { type: 'number' },
+    suggestedFormatIndex: { type: 'number' },
+    canonical: canonicalTimeSchema
+  }
+} as const;
+
 const parseResponseSchema = {
   type: 'object',
   required: ['generationId', 'epoch', 'suggestedFormatIndex', 'confidence', 'method'],
@@ -130,57 +160,14 @@ const parseResponseSchema = {
       type: 'object',
       required: ['start', 'end', 'discord'],
       properties: {
-        start: {
-          type: 'object',
-          required: ['epoch', 'suggestedFormatIndex', 'canonical'],
-          properties: {
-            epoch: { type: 'number' },
-            suggestedFormatIndex: { type: 'number' },
-            canonical: {
-              type: 'object',
-              properties: {
-                isoInstant: { type: 'string' },
-                zonedDateTime: { type: 'string' },
-                timeZone: { type: 'string' },
-                precision: { type: 'string' },
-                weekday: { type: 'string' },
-              }
-            }
-          }
-        },
-        end: {
-          type: 'object',
-          required: ['epoch', 'suggestedFormatIndex', 'canonical'],
-          properties: {
-            epoch: { type: 'number' },
-            suggestedFormatIndex: { type: 'number' },
-            canonical: {
-              type: 'object',
-              properties: {
-                isoInstant: { type: 'string' },
-                zonedDateTime: { type: 'string' },
-                timeZone: { type: 'string' },
-                precision: { type: 'string' },
-                weekday: { type: 'string' },
-              }
-            }
-          }
-        },
+        start: rangeEndpointSchema,
+        end: rangeEndpointSchema,
         discord: { type: 'string' }
       }
     },
     confidence: { type: 'number' },
     method: { type: 'string' },
-    canonical: {
-      type: 'object',
-      properties: {
-        isoInstant: { type: 'string' },
-        zonedDateTime: { type: 'string' },
-        timeZone: { type: 'string' },
-        precision: { type: 'string' },
-        weekday: { type: 'string' },
-      }
-    },
+    canonical: canonicalTimeSchema,
     debug: {
       type: 'object',
       properties: {
@@ -295,16 +282,7 @@ const parseVerificationRequestSchema = {
     suggestedFormatIndex: { type: 'number', minimum: 0, maximum: 6 },
     confidence: { type: 'number', minimum: 0, maximum: 1 },
     method: { type: 'string' },
-    canonical: {
-      type: 'object',
-      properties: {
-        isoInstant: { type: 'string' },
-        zonedDateTime: { type: 'string' },
-        timeZone: { type: 'string' },
-        precision: { type: 'string' },
-        weekday: { type: 'string' },
-      }
-    }
+    canonical: canonicalTimeSchema
   }
 } as const;
 
@@ -444,33 +422,7 @@ server.post<{ Body: ParseRequest }>('/parse', {
       });
     }
 
-    const parseInput: Parameters<typeof parseTemporalExpression>[0] = {
-      text,
-      timeZone: tz,
-      requestId,
-      signal: controller.signal,
-      modelCost: config.temporalModelCost,
-      features: {
-        ...config.temporalFeatures,
-        ...(request.body.features?.deterministicPreflight === undefined ? {} : { deterministicPreflight: request.body.features.deterministicPreflight }),
-        ...(request.body.features?.ordinalWeekdayGrammar === undefined ? {} : { ordinalWeekdayGrammar: request.body.features.ordinalWeekdayGrammar }),
-        ...(request.body.features?.discordReferenceRouting === undefined ? {} : { discordReferenceRouting: request.body.features.discordReferenceRouting }),
-        ...(request.body.features?.discordReferenceShadow === undefined ? {} : { discordReferenceShadow: request.body.features.discordReferenceShadow }),
-      },
-    };
-    // Keep the cold endpoint out of the parse path while it warms in the background.
-    const endpointWarming = planIrEndpointWarmth.shouldShortCircuit();
-    const planIrEndpoint = config.temporalPlanIrEndpoint;
-    if (endpointWarming) {
-      void planIrEndpointWarmth.warm();
-      parseInput.features = { ...parseInput.features, planIr: false };
-    } else if (planIrEndpoint !== undefined) {
-      parseInput.planIrEndpoint = planIrEndpoint;
-      parseInput.planIrEndpointObserver = planIrEndpointWarmth.observer();
-    }
-    if (now !== undefined) {
-      parseInput.referenceInstant = now;
-    }
+    const { parseInput, endpointWarming } = prepareParseInput(request.body, requestId, controller.signal, planIrEndpointWarmth);
     const parsed = await parseTemporalExpression(parseInput);
     if (endpointWarming) {
       parsed.debug = { ...parsed.debug, endpointWarming: true, shortCircuitReason: 'plan_ir_endpoint_warming' };
@@ -478,52 +430,10 @@ server.post<{ Body: ParseRequest }>('/parse', {
     }
     logTemporalGeneration(text, tz, now, parsed);
     const hostedPlanRejected = config.temporalPlanIrEndpointHosted && parsed.debug?.endpointPlanRejected === true;
-    request.log.info({
-      requestId,
-      inputTextHmac: hashInputText(text),
-      inputLength: text.length,
-      tz,
-      status: parsed.status,
-      generationId: parsed.generationId,
-      method: parsed.method,
-      epoch: parsed.epoch,
-      confidence: parsed.confidence,
-      route: parsed.debug?.referenceRouting,
-      timing: {
-        deterministicDurationMs: parsed.debug?.deterministicDurationMs,
-        agentDurationMs: parsed.debug?.agentDurationMs,
-        firstCandidateMs: parsed.debug?.firstCandidateMs,
-        finalResponseMs: parsed.debug?.finalResponseMs,
-        totalDurationMs: parsed.debug?.totalDurationMs,
-      },
-      model: parsed.debug?.model,
-      modelCalls: parsed.debug?.modelCalls,
-      inputTokens: parsed.debug?.inputTokens,
-      outputTokens: parsed.debug?.outputTokens,
-      estimatedCostUsd: parsed.debug?.estimatedCostUsd,
-      validationPassed: parsed.validation.passed,
-      hostedPlanRejected,
-      validationChecks: parsed.validation.checks,
-      clarificationAlternativeCount: parsed.clarificationAlternatives?.length ?? 0,
-    }, 'parse result');
+    logParseResult(request.log, requestId, text, tz, parsed, hostedPlanRejected);
 
     if (parsed.status === 'failed' || parsed.epoch === undefined) {
-      return reply.status(400).send({
-        error: hostedPlanRejected ? 'endpoint_plan_rejected'
-          : parsed.status === 'needs_clarification' ? 'needs_clarification' : 'Could not parse time expression',
-        message: userFacingParseErrorMessage(parsed, text),
-        generationId: parsed.generationId,
-        debug: { ambiguousTimeZone: parsed.debug?.ambiguousTimeZone === true, ...(endpointWarming ? { endpointWarming: true } : {}) },
-        alternatives: parsed.clarificationAlternatives?.map((alternative) => ({
-          label: alternative.label,
-          kind: alternative.kind,
-          epoch: alternative.epoch,
-          suggestedFormatIndex: alternative.suggestedFormatIndex,
-          range: alternative.range,
-          confidence: alternative.confidence,
-          method: alternative.method,
-        }))
-      });
+      return reply.status(400).send(parseFailure(parsed, text, hostedPlanRejected, endpointWarming));
     }
 
     // Log successful parse
@@ -536,38 +446,10 @@ server.post<{ Body: ParseRequest }>('/parse', {
       ip: request.ip
     });
 
-    return {
-      generationId: parsed.generationId ?? '',
-      kind: parsed.kind ?? 'instant',
-      epoch: parsed.epoch,
-      suggestedFormatIndex: parsed.suggestedFormatIndex ?? 4,
-      range: parsed.range,
-      confidence: parsed.confidence,
-      method: parsed.method,
-      canonical: parsed.canonical,
-      ...(endpointWarming ? { debug: { endpointWarming: true, shortCircuitReason: 'plan_ir_endpoint_warming' } } : {}),
-    };
+    return parseSuccess(parsed, endpointWarming);
 
   } catch (error) {
-    if (controller.signal.aborted || error instanceof TemporalCancellationError || (error instanceof Error && error.name === 'AbortError')) {
-      request.log.info({
-        requestId,
-        status: 'cancelled',
-        durationMs: Math.round(performance.now() - startedAt),
-      }, 'parse cancelled');
-      if (!reply.raw.destroyed) {
-        return reply.status(499).send({
-          error: 'cancelled',
-          message: 'The parse request was cancelled.',
-        });
-      }
-      return reply;
-    }
-    console.error('Parse endpoint error:', error);
-    return reply.status(500).send({
-      error: 'Internal server error',
-      message: 'An unexpected error occurred while parsing the time expression'
-    });
+    return sendParseError(reply, request.log, requestId, startedAt, controller.signal, error);
   } finally {
     if (activeParseRequests.get(requestId) === controller) {
       activeParseRequests.delete(requestId);
@@ -576,6 +458,35 @@ server.post<{ Body: ParseRequest }>('/parse', {
     reply.raw.removeListener('close', abortOnPrematureClose);
   }
 });
+
+function sendParseError(
+  reply: FastifyReply,
+  logger: FastifyBaseLogger,
+  requestId: string,
+  startedAt: number,
+  signal: AbortSignal,
+  error: unknown,
+) {
+  if (signal.aborted || error instanceof TemporalCancellationError || (error instanceof Error && error.name === 'AbortError')) {
+    logger.info({
+      requestId,
+      status: 'cancelled',
+      durationMs: Math.round(performance.now() - startedAt),
+    }, 'parse cancelled');
+    if (!reply.raw.destroyed) {
+      return reply.status(499).send({
+        error: 'cancelled',
+        message: 'The parse request was cancelled.',
+      });
+    }
+    return reply;
+  }
+  console.error('Parse endpoint error:', error);
+  return reply.status(500).send({
+    error: 'Internal server error',
+    message: 'An unexpected error occurred while parsing the time expression'
+  });
+}
 
 // Older overlays still call this route after displaying a result.
 server.post<{ Body: ParseVerificationRequest }>('/parse/verify', {
@@ -685,100 +596,6 @@ function isValidIsoInstant(value: string): boolean {
   }
 }
 
-function userFacingParseErrorMessage(parsed: Awaited<ReturnType<typeof parseTemporalExpression>>, text: string): string {
-  if (parsed.clarificationQuestion) {
-    return parsed.clarificationQuestion;
-  }
-
-  const internalMessage = parsed.ambiguity[0] ?? parsed.validation.warnings[0] ?? '';
-  if (parsed.status === 'needs_clarification') {
-    if (/am\/pm|meridiem|bare time-like|compact time|bare number/i.test(internalMessage)) {
-      return 'Please include AM or PM, or use 24-hour time like 16:30.';
-    }
-    return 'I need one more detail before making that timestamp.';
-  }
-
-  return genericParseFailureMessage(text, internalMessage);
-}
-
-function genericParseFailureMessage(text: string, internalMessage: string): string {
-  if (/timed?\s*out|timeout/i.test(internalMessage)) {
-    return 'The semantic time parser timed out before it could return a safe answer. Try again with a shorter phrase.';
-  }
-  if (/endpoint returned|fetch failed|connection|unavailable/i.test(internalMessage)) {
-    return 'The semantic time parser is unavailable right now. No timestamp was returned.';
-  }
-  if (/am\/pm|meridiem|bare time-like|compact time|bare number|bare 1-12 clock|unresolved time signal/i.test(`${text} ${internalMessage}`)) {
-    return 'I could not confidently turn that into a timestamp. Check the date and include AM or PM if needed.';
-  }
-
-  return 'I could not confidently turn that into a timestamp. Check the date, time, and spelling, then try again.';
-}
-
-function logTemporalGeneration(text: string, timeZone: string, referenceInstant: string | undefined, parsed: TemporalParseResponse): void {
-  if (parsed.generationId === undefined) {
-    return;
-  }
-
-  const errorClass = generationErrorClass(parsed);
-  const referenceRouting = parsed.debug?.referenceRouting;
-  const planOperations = parsed.debug?.trace
-    ?.filter((step) => step.type === 'tool')
-    .map((step) => step.name)
-    .join(',');
-  const firstCorrectDurationMs = parsed.debug?.firstCandidateMs ?? parsed.debug?.totalDurationMs;
-  const classification = classifyDiscordTimestampInput(text);
-  const legacyFirstMatchWouldResolve = classification.references.length > 0;
-  const legacyFirstMatchWouldDiffer = legacyFirstMatchWouldResolve && (
-    parsed.status !== 'resolved'
-    || parsed.kind === 'time_range'
-    || parsed.epoch !== classification.references[0]?.epochSeconds
-  );
-
-  db.logGeneration({
-    generationId: parsed.generationId,
-    surface: 'api',
-    flowVersion: 'temporal-cascade-v1',
-    requestTimeZone: timeZone,
-    referenceInstant: referenceInstant ?? new Date().toISOString(),
-    inputTextHash: hashInputText(text),
-    inputTextRetained: false,
-    finalStatus: parsed.status,
-    finalMethod: parsed.method,
-    ...(parsed.epoch === undefined ? {} : { finalEpoch: parsed.epoch }),
-    ...(parsed.debug?.candidateCount === undefined ? {} : { candidateCount: parsed.debug.candidateCount }),
-    clarificationAlternativeCount: parsed.clarificationAlternatives?.length ?? 0,
-    ...(parsed.debug?.totalDurationMs === undefined ? {} : { totalDurationMs: parsed.debug.totalDurationMs }),
-    ...(firstCorrectDurationMs === undefined ? {} : { firstCorrectDurationMs }),
-    ...(errorClass === undefined ? {} : { errorClass }),
-    ...(referenceRouting === undefined ? {} : {
-      classifierVersion: referenceRouting.classifierVersion,
-      route: referenceRouting.route,
-      routeReason: referenceRouting.reason,
-      referenceCount: referenceRouting.referenceCount,
-      malformedCount: referenceRouting.malformedCount,
-      contextClass: referenceRouting.contextClass,
-      inputLengthBucket: referenceRouting.inputLengthBucket,
-      shadow: referenceRouting.shadow,
-      legacyFirstMatchWouldResolve,
-      legacyFirstMatchWouldDiffer,
-    }),
-    ...(parsed.debug?.model === undefined ? {} : { modelName: parsed.debug.model }),
-    ...(planOperations === undefined || planOperations.length === 0 ? {} : { planOperations }),
-    modelCalls: parsed.debug?.modelCalls ?? 0,
-    inputTokens: parsed.debug?.inputTokens ?? 0,
-    outputTokens: parsed.debug?.outputTokens ?? 0,
-    ...(parsed.debug?.estimatedCostUsd === undefined ? {} : { estimatedCostUsd: parsed.debug.estimatedCostUsd }),
-    costEstimateConfigured: parsed.debug?.costEstimateConfigured ?? true,
-    validationPassed: parsed.validation.passed,
-    ...(parsed.debug?.shortCircuitReason === undefined ? {} : { fallbackReason: parsed.debug.shortCircuitReason }),
-  });
-}
-
-function hashInputText(text: string): string {
-  return `${config.telemetryHmacKeyId}:${createHmac('sha256', config.telemetryHmacKey).update(text, 'utf8').digest('hex')}`;
-}
-
 function fileMtimeIso(filePath: string | undefined): string | undefined {
   if (filePath === undefined || filePath.trim() === '') {
     return undefined;
@@ -802,26 +619,6 @@ function inferRuntimeMode(entrypoint: string | undefined): 'source' | 'dist' | '
     return 'dist';
   }
   return 'unknown';
-}
-
-function generationErrorClass(parsed: TemporalParseResponse): string | undefined {
-  if (parsed.status === 'resolved') {
-    return undefined;
-  }
-  const message = parsed.ambiguity[0] ?? parsed.validation.warnings[0] ?? '';
-  if (/Semantic Consistency Gate/i.test(message)) {
-    return 'semantic_consistency_gate';
-  }
-  if (/No deterministic parse candidate/i.test(message)) {
-    return 'no_deterministic_candidate';
-  }
-  if (/validation rejected/i.test(message)) {
-    return 'validation_rejected';
-  }
-  if (parsed.status === 'needs_clarification') {
-    return 'needs_clarification';
-  }
-  return 'parse_failed';
 }
 
 /**

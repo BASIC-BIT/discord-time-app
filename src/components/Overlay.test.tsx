@@ -32,15 +32,22 @@ beforeEach(() => {
   fake.parse.mockRejectedValue(new Error('cold endpoint'));
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); });
+
+async function renderOverlay() {
+  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
+  const input = container.querySelector('textarea')!;
+  const type = (text: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return { input, type };
+}
+
 it('shows fallback progress through a slow request and removes warmup messaging after success', async () => {
   let complete!: (value: unknown) => void;
   fake.hosted.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input = container.querySelector('textarea')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '5pms');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  const { type } = await renderOverlay();
+  await type('5pms');
   await act(async () => vi.advanceTimersByTimeAsync(350));
   expect(fake.hosted).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(700));
@@ -63,12 +70,8 @@ it('displays the validated Luna result after a ready RunPod plan rejects bare Ea
     epoch: 1806249600, method: 'agent+plan', confidence: 0.9,
     suggestedFormatIndex: 1, debug: { serverValidated: true },
   });
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input = container.querySelector('textarea')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'easter');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  const { type } = await renderOverlay();
+  await type('easter');
   await act(async () => vi.advanceTimersByTimeAsync(1100));
   expect(fake.hosted).toHaveBeenCalledOnce();
   expect(fake.hosted.mock.calls[0][0]).toBe('easter');
@@ -85,12 +88,7 @@ it('retrieves the same Easter result after warmup and after clearing and retypin
     epoch: 1806249600, method: 'agent+plan', confidence: 1,
     suggestedFormatIndex: 1, debug: { serverValidated: true },
   });
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input = container.querySelector('textarea')!;
-  const type = async (value: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  const { type } = await renderOverlay();
   await type('easter');
   await act(async () => vi.advanceTimersByTimeAsync(1200));
   expect(container.querySelector('.format-code')?.textContent).toContain('<t:1806249600:');
@@ -107,12 +105,8 @@ it('retrieves the same Easter result after warmup and after clearing and retypin
 
 it('keeps the local error visible when hosted fallback is unavailable', async () => {
   fake.eligible = false;
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input = container.querySelector('textarea')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '5pms');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  const { type } = await renderOverlay();
+  await type('5pms');
   await act(async () => vi.advanceTimersByTimeAsync(1500));
   expect(fake.hosted).not.toHaveBeenCalled();
   expect(container.querySelector('.status-line')?.textContent).toContain('cold endpoint');
@@ -120,12 +114,7 @@ it('keeps the local error visible when hosted fallback is unavailable', async ()
 
 it('discards superseded input before starting cloud work', async () => {
   fake.hosted.mockImplementation(() => new Promise(() => {}));
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input = container.querySelector('textarea')!;
-  const type = async (text: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  const { type } = await renderOverlay();
   await type('5pms'); await act(async () => vi.advanceTimersByTimeAsync(350));
   await type('6pms'); await act(async () => vi.advanceTimersByTimeAsync(650));
   expect(fake.hosted).not.toHaveBeenCalled();
@@ -136,12 +125,8 @@ it('discards superseded input before starting cloud work', async () => {
 it('shows the relay diagnosis and offers a usable retry after throttling', async () => {
   fake.hosted.mockRejectedValueOnce(new TimeParserAPIError('Wait a few seconds.', 429, 'rate_limited'))
     .mockResolvedValue({ epoch: 1795125600, method: 'agent+plan', confidence: 1, suggestedFormatIndex: 0, debug: { serverValidated: true } });
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input = container.querySelector('textarea')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '5pms');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  const { type } = await renderOverlay();
+  await type('5pms');
   await act(async () => vi.advanceTimersByTimeAsync(1100));
   expect(container.querySelector('.status-line')?.textContent).toContain('Wait a few seconds');
   const retry = [...container.querySelectorAll('button')].find(button => button.textContent === 'Try smart parsing again')!;
@@ -153,14 +138,14 @@ it('shows the relay diagnosis and offers a usable retry after throttling', async
 
 it('does not read the clipboard when its saved preference cannot be loaded', async () => {
   vi.mocked(invoke).mockRejectedValueOnce(new Error('settings unavailable'));
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
+  await renderOverlay();
   expect(readText).not.toHaveBeenCalled();
 });
 it('requires an explicit action before sending auto-loaded clipboard text to the relay', async () => {
   vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: true });
   vi.mocked(readText).mockResolvedValue('Synthetic clipboard prose');
   fake.hosted.mockResolvedValue({ epoch: 1795125600, method: 'agent+plan', confidence: 1, suggestedFormatIndex: 0, debug: { serverValidated: true } });
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
+  await renderOverlay();
   await act(async () => vi.advanceTimersByTimeAsync(2000));
   expect(fake.parse).toHaveBeenCalled();
   expect(fake.hosted).not.toHaveBeenCalled();
@@ -175,12 +160,8 @@ it('requires an explicit action before sending auto-loaded clipboard text to the
 it('lets the user clarify a timezone before parsing a timestamp', async () => {
   fake.eligible = false;
   fake.parse.mockRejectedValue(new TimeParserAPIError('Which timezone did you mean by CST?', 400, 'needs_clarification', [], undefined, false, false, true));
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input = container.querySelector('textarea')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'tomorrow at 5pm CST');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  const { input, type } = await renderOverlay();
+  await type('tomorrow at 5pm CST');
   await act(async () => vi.advanceTimersByTimeAsync(400));
   const choices = container.querySelector('[aria-label="Choose timezone"]')!;
   expect(choices.querySelectorAll('button')).toHaveLength(3);
@@ -196,12 +177,8 @@ it('lets the user clarify a timezone before parsing a timestamp', async () => {
 });
 it('shows a relay clarification without prepending the local failure', async () => {
   fake.hosted.mockRejectedValue(new TimeParserAPIError('Did you mean AM or PM?', 400, 'needs_clarification', []));
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input = container.querySelector('textarea')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '5pm cst a');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  const { type } = await renderOverlay();
+  await type('5pm cst a');
   await act(async () => vi.advanceTimersByTimeAsync(1100));
   expect(container.querySelector('.clarification-title')?.textContent).toBe('Did you mean AM or PM?');
   expect(container.querySelector('[aria-label="Choose timezone"]')).toBeNull();
@@ -211,12 +188,8 @@ it('can use the model for a fuzzy clock after the user clarifies its timezone', 
   fake.parse.mockRejectedValueOnce(new TimeParserAPIError('Which timezone did you mean by CST?', 400, 'needs_clarification', [], undefined, false, false, true))
     .mockRejectedValue(new Error('cold endpoint'));
   fake.hosted.mockResolvedValue({ epoch: 1795125600, method: 'agent+plan', confidence: 1, suggestedFormatIndex: 0, debug: { serverValidated: true } });
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input = container.querySelector('textarea')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'tmrw at seventeen hundred CST');
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  const { type } = await renderOverlay();
+  await type('tmrw at seventeen hundred CST');
   await act(async () => vi.advanceTimersByTimeAsync(400));
   expect(fake.hosted).not.toHaveBeenCalled();
   const central = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Choose timezone"] button')].find(button => button.textContent === 'US Central time')!;
@@ -231,12 +204,7 @@ it('accepts finished input after a prefix call starts and ignores its late resul
   let finishPrefix!: (value: unknown) => void;
   fake.hosted.mockImplementationOnce(() => new Promise(resolve => { finishPrefix = resolve; }))
     .mockResolvedValue({ epoch: 1795129200, method: 'agent+plan', confidence: 1, suggestedFormatIndex: 0, debug: { serverValidated: true } });
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input = container.querySelector('textarea')!;
-  const type = async (text: string) => act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  const { type } = await renderOverlay();
   await type('5pms'); await act(async () => vi.advanceTimersByTimeAsync(1100));
   expect(fake.hosted).toHaveBeenCalledOnce();
   await type('6pms'); await act(async () => vi.advanceTimersByTimeAsync(1100));
@@ -248,21 +216,15 @@ it('accepts finished input after a prefix call starts and ignores its late resul
 it('does not replace independent zones with one global timezone choice', async () => {
   fake.eligible = false;
   fake.parse.mockRejectedValue(new TimeParserAPIError('Which timezone should the timestamp use?', 400, 'needs_clarification', []));
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input = container.querySelector('textarea')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '3pm EST to 5pm PST');
-    input.dispatchEvent(new Event('input', {bubbles:true}));
-  });
+  const { type } = await renderOverlay();
+  await type('3pm EST to 5pm PST');
   await act(async () => vi.advanceTimersByTimeAsync(400));
   expect(container.querySelector('[aria-label="Choose timezone"]')).toBeNull();
 });
 
 it('honors the saved AI opt-out while local parsing remains available', async () => {
   vi.mocked(invoke).mockResolvedValue({auto_load_clipboard:false,use_llm_parsing:false});
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input=container.querySelector('textarea')!;
-  const type=async(text:string)=>act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,text);input.dispatchEvent(new Event('input',{bubbles:true}));});
+  const { type } = await renderOverlay();
   await type('5pms'); await act(async()=>vi.advanceTimersByTimeAsync(1200));
   expect(fake.hosted).not.toHaveBeenCalled();
   fake.parse.mockResolvedValue({epoch:1795125600,method:'deterministic',confidence:1,suggestedFormatIndex:0,debug:{serverValidated:true}});
@@ -273,9 +235,8 @@ it('honors the saved AI opt-out while local parsing remains available', async ()
 
 it('does not send typed text to the cloud when saved settings cannot be read', async () => {
   vi.mocked(invoke).mockRejectedValue(new Error('settings unavailable'));
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input=container.querySelector('textarea')!;
-  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'5pms');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  const { type } = await renderOverlay();
+  await type('5pms');
   await act(async()=>vi.advanceTimersByTimeAsync(1200));
   expect(fake.hosted).not.toHaveBeenCalled();
 });
@@ -284,9 +245,8 @@ it('waits for the AI preference and then parses the latest typed text without cl
   let finishSettings!: (value: unknown) => void;
   vi.mocked(invoke).mockImplementation(command => command === 'get_settings' ? new Promise(resolve => {finishSettings=resolve;}) : Promise.resolve(undefined));
   fake.hosted.mockResolvedValue({epoch:1795125600,method:'agent+plan',confidence:1,suggestedFormatIndex:0,debug:{serverValidated:true}});
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
-  const input=container.querySelector('textarea')!;
-  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'5pms');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  const { input, type } = await renderOverlay();
+  await type('5pms');
   await act(async()=>vi.advanceTimersByTimeAsync(1200));
   expect(fake.hosted).not.toHaveBeenCalled();
   await act(async()=>finishSettings({auto_load_clipboard:true,use_llm_parsing:true}));
@@ -302,9 +262,7 @@ it('keeps the local error and offers sign-in while guest access is disabled', as
   fake.authStatus.mockResolvedValue({ phase: 'signed_out' });
   fake.parse.mockRejectedValue(new TimeParserAPIError('RunPod is warming', 400, 'parse_failed', undefined, undefined, true));
   fake.hosted.mockRejectedValue(new TimeParserAPIError('Sign in.',401,'sign_in_required'));
-  await act(async()=>root.render(<Overlay openToken={0} onClose={()=>{}} />));
-  const input=container.querySelector('textarea')!;
-  const type=async(text:string)=>act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,text);input.dispatchEvent(new Event('input',{bubbles:true}));});
+  const { type } = await renderOverlay();
   await type('5pms'); await act(async()=>vi.advanceTimersByTimeAsync(1200));
   const account=container.querySelector('[aria-label="Account"]');
   expect(account).not.toBeNull();
@@ -318,9 +276,8 @@ it('keeps the local error and offers sign-in while guest access is disabled', as
 it('offers optional sign-in when a signed-out guest hits the shared quota', async () => {
   fake.hosted.mockRejectedValue(new TimeParserAPIError('Guest smart parsing is busy. Try again later.', 429, 'shared_limit',
     undefined, undefined, false, false, false, true));
-  await act(async()=>root.render(<Overlay openToken={0} onClose={()=>{}} />));
-  const input=container.querySelector('textarea')!;
-  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'5pms');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  const { type } = await renderOverlay();
+  await type('5pms');
   await act(async()=>vi.advanceTimersByTimeAsync(1200));
   expect(container.querySelector('.status-line')?.textContent).toContain('Try again later');
   expect(container.querySelector('[aria-label="Account"]')).not.toBeNull();
@@ -332,9 +289,8 @@ it.each([
   ['Smart parsing has reached its shared daily limit.', 429, 'shared_limit'],
 ] as const)('shows %s without offering an immediate retry', async (message, status, code) => {
   fake.hosted.mockRejectedValue(new TimeParserAPIError(message, status, code));
-  await act(async()=>root.render(<Overlay openToken={0} onClose={()=>{}} />));
-  const input=container.querySelector('textarea')!;
-  await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(input,'5pms');input.dispatchEvent(new Event('input',{bubbles:true}));});
+  const { type } = await renderOverlay();
+  await type('5pms');
   await act(async()=>vi.advanceTimersByTimeAsync(1200));
   expect(container.querySelector('.status-line')?.textContent).toContain(message);
   expect([...container.querySelectorAll('button')].some(button=>button.textContent==='Try smart parsing again')).toBe(false);
