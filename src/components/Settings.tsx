@@ -1,8 +1,9 @@
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { observeSettingsWindow } from './settingsWindow';
 import { HostedAccount } from './HostedAccount';
+import { DEVELOPER_SETTINGS } from '../lib/developerSettings';
 
 interface AppSettings {
   settings_schema_version: number;
@@ -155,6 +156,15 @@ function SlmStatus({ slmStatus, hostedSelected, settingsDirty }: SlmStatusProps)
   );
 }
 
+// Release builds show a short Settings screen; development builds show everything.
+function DeveloperOnly({ children }: { children: ReactNode }) {
+  return DEVELOPER_SETTINGS ? <>{children}</> : null;
+}
+
+function ReleaseOnly({ children }: { children: ReactNode }) {
+  return DEVELOPER_SETTINGS ? null : <>{children}</>;
+}
+
 export function Settings({ onClose }: SettingsProps) {
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
   const [persistedSettings, setPersistedSettings] = useState<AppSettings>(defaultSettings);
@@ -188,7 +198,7 @@ export function Settings({ onClose }: SettingsProps) {
       const loadedSettings = await invoke<AppSettings>('get_settings');
       setSettings(loadedSettings);
       setPersistedSettings(loadedSettings);
-      await refreshSlmStatus();
+      if (DEVELOPER_SETTINGS) await refreshSlmStatus();
     } catch (err) {
       console.error('Failed to load settings:', err);
       setError('Failed to load settings. Using defaults.');
@@ -330,9 +340,12 @@ export function Settings({ onClose }: SettingsProps) {
         });
       }
       setPersistedSettings(settings);
-      const status = await refreshSlmStatus();
-      if (settings.local_slm_enabled && settings.local_slm_auto_start && status?.state !== 'ready' && status?.mode !== 'hosted') {
-        void startLocalSlm();
+      // Release hides the Local SLM controls, so it neither polls nor starts the runtime from here.
+      if (DEVELOPER_SETTINGS) {
+        const status = await refreshSlmStatus();
+        if (settings.local_slm_enabled && settings.local_slm_auto_start && status?.state !== 'ready' && status?.mode !== 'hosted') {
+          void startLocalSlm();
+        }
       }
       
       // Clear any existing timeout
@@ -445,6 +458,22 @@ export function Settings({ onClose }: SettingsProps) {
                   void openUrl(event.currentTarget.href).catch(() => setError('Could not open the privacy policy.'));
                 }}>Privacy policy</a>
             </p>
+            <ReleaseOnly>
+                <label className="setting-item">
+                  <input
+                    type="checkbox"
+                    checked={settings.local_slm_enabled}
+                    aria-describedby="slm-parsing-help"
+                    // Release only offers the hosted model, so the toggle always means hosted.
+                    onChange={(e) => setSettings(prev => ({ ...prev, local_slm_enabled: e.target.checked, slm_mode: 'hosted' }))}
+                  />
+                  <span>Enable SLM parsing</span>
+                </label>
+                <p className="setting-help" id="slm-parsing-help">
+                  Sends harder times to HammerOverlay’s hosted model on RunPod.
+                </p>
+            </ReleaseOnly>
+            <DeveloperOnly>
             <label className="setting-item">
               <input
                 type="checkbox"
@@ -470,8 +499,10 @@ export function Settings({ onClose }: SettingsProps) {
               />
               <span>Record legacy-versus-safe routing comparisons</span>
             </label>
+            </DeveloperOnly>
           </div>
 
+          <DeveloperOnly>
           <div className="setting-group local-slm-group">
             <h3>SLM Parsing</h3>
             <p className="setting-help">
@@ -652,6 +683,7 @@ export function Settings({ onClose }: SettingsProps) {
               )}
             </div>
           </div>
+          </DeveloperOnly>
 
           <div className="setting-group">
             <h3>Appearance</h3>

@@ -6,7 +6,7 @@ import { Overlay } from './Overlay';
 import { TimeParserAPIError } from '../lib/api-client';
 import { invoke } from '@tauri-apps/api/core';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
-const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), authStatus: vi.fn(), endpointStatus: vi.fn(), eligible: true }));
+const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), authStatus: vi.fn(), endpointStatus: vi.fn(), eligible: true, developer: true }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => ({ auto_load_clipboard: false })) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'test', setFocus: vi.fn() }), LogicalSize: class {}, PhysicalPosition: class {}, currentMonitor: vi.fn() }));
 vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ readText: vi.fn(), writeText: vi.fn() }));
@@ -14,6 +14,7 @@ vi.mock('@tauri-apps/plugin-notification', () => ({ sendNotification: vi.fn() })
 vi.mock('../lib/stats', () => ({ initStats: vi.fn(), getFormatStats: vi.fn(async () => []), getMostUsedFormatIndex: () => 0, incrementFormatUsage: vi.fn() }));
 vi.mock('../lib/hosted-parser', () => ({ canUseHostedFallback: (error: unknown) => fake.eligible && !(error && typeof error === 'object' && 'code' in error && error.code === 'needs_clarification'), parseHostedTime: fake.hosted }));
 vi.mock('../lib/hosted-auth', () => ({ getHostedAuthStatus: fake.authStatus, hostedConfigured: true }));
+vi.mock('../lib/developerSettings', () => ({ get DEVELOPER_SETTINGS() { return fake.developer; } }));
 vi.mock('./HostedAccount', () => ({ HostedAccount: () => <section aria-label="Account">Browser approval</section> }));
 vi.mock('../lib/api-client', async importOriginal => ({
   ...await importOriginal<typeof import('../lib/api-client')>(),
@@ -22,7 +23,7 @@ vi.mock('../lib/api-client', async importOriginal => ({
 let container: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
-  vi.clearAllMocks(); fake.eligible = true;
+  vi.clearAllMocks(); fake.eligible = true; fake.developer = true;
   fake.authStatus.mockResolvedValue({ phase: 'signed_in' });
   fake.endpointStatus.mockResolvedValue({ warmupEnabled: true, state: 'warming' });
   vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: false });
@@ -282,6 +283,28 @@ it('offers optional sign-in when a signed-out guest hits the shared quota', asyn
   expect(container.querySelector('.status-line')?.textContent).toContain('Try again later');
   expect(container.querySelector('[aria-label="Account"]')).not.toBeNull();
   expect([...container.querySelectorAll('button')].some(button=>button.textContent==='Try smart parsing again')).toBe(false);
+});
+
+it('shows release users a plain cloud limit message without sign-in', async () => {
+  fake.developer = false;
+  fake.hosted.mockRejectedValue(new TimeParserAPIError('This install has reached its daily smart parsing limit. Try again tomorrow.', 429, 'shared_limit',
+    undefined, undefined, false, false, false, true));
+  const { type } = await renderOverlay();
+  await type('5pms');
+  await act(async()=>vi.advanceTimersByTimeAsync(1200));
+  expect(container.querySelector('.status-line')?.textContent).toBe('Cloud limit reached. Simple times still work.');
+  expect(container.querySelector('[aria-label="Account"]')).toBeNull();
+  expect(container.textContent).not.toContain('Sign in');
+});
+
+it('tells release users plainly when guest access is disabled', async () => {
+  fake.developer = false;
+  fake.parse.mockRejectedValue(new TimeParserAPIError('RunPod is warming', 400, 'parse_failed', undefined, undefined, true));
+  fake.hosted.mockRejectedValue(new TimeParserAPIError('Sign in.',401,'sign_in_required'));
+  const { type } = await renderOverlay();
+  await type('5pms'); await act(async()=>vi.advanceTimersByTimeAsync(1200));
+  expect(container.querySelector('.status-line')?.textContent).toBe('Cloud parsing is unavailable right now. Simple times still work.');
+  expect(container.querySelector('[aria-label="Account"]')).toBeNull();
 });
 
 it.each([
