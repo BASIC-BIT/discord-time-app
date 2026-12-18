@@ -412,7 +412,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
     }
 
     console.error('Error parsing input:', error);
-    setError("Couldn't reach the server. Check your connection, or use the calendar.");
+    setError('Something went wrong. Try again, or use the calendar.');
   };
 
   const displayOutcome = (
