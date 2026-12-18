@@ -370,7 +370,9 @@ document.addEventListener('keydown', event => {
 
 for (const link of document.querySelectorAll('.download')) {
   link.addEventListener('click', async event => {
-    if (event.button || event.metaKey || event.shiftKey || event.ctrlKey || event.altKey) return;
+    // Other devices follow the link to the release page, not an installer they cannot run.
+    if (event.button || event.metaKey || event.shiftKey || event.ctrlKey || event.altKey ||
+      !/Windows/.test(navigator.userAgent)) return;
     event.preventDefault();
     if (link.hasAttribute('aria-busy')) return;
     link.setAttribute('aria-busy', 'true');
