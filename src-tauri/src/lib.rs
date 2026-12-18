@@ -2347,6 +2347,14 @@ mod sidecar_adoption_tests {
     }
 
     #[test]
+    fn launched_minimized_only_with_the_flag() {
+        let args = |list: &'static [&str]| list.iter().map(|arg| arg.to_string());
+        assert!(launched_minimized(args(&["app.exe", "--minimized"])));
+        assert!(!launched_minimized(args(&["app.exe"])));
+        assert!(!launched_minimized(args(&["app.exe", "--minimized=false"])));
+    }
+
+    #[test]
     fn unhealthy_port_spawns() {
         assert!(matches!(
             sidecar_action(None, false, "0.1.7", SidecarStart::Startup),
@@ -3535,7 +3543,8 @@ fn setup_system_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
-fn setup_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+/// Returns the accelerator that was actually registered, if any.
+fn setup_global_shortcuts(app: &AppHandle) -> Result<Option<String>, Box<dyn std::error::Error>> {
     use tauri_plugin_global_shortcut::ShortcutState;
 
     log::info!("Setting up global shortcuts");
@@ -3569,9 +3578,10 @@ fn setup_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::error::Err
         Ok(())
     })();
 
-    match plugin_result {
+    let registered = match plugin_result {
         Ok(_) => {
             log::info!("Successfully registered global shortcut: {hotkey}");
+            Some(hotkey)
         }
         Err(e) => {
             log::error!("Failed to register hotkey '{hotkey}': {e}");
@@ -3591,12 +3601,20 @@ fn setup_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::error::Err
 
                 app.plugin(fallback_plugin)?;
                 log::info!("Successfully registered fallback hotkey: ctrl+shift+h");
+                Some("ctrl+shift+h".to_string())
+            } else {
+                None
             }
         }
-    }
+    };
 
     log::info!("Global shortcuts setup completed");
-    Ok(())
+    Ok(registered)
+}
+
+/// Autostart and update relaunches pass --minimized.
+fn launched_minimized(mut args: impl Iterator<Item = String>) -> bool {
+    args.any(|arg| arg == "--minimized")
 }
 
 /// "ctrl+shift+h" -> "Ctrl + Shift + H"
@@ -3702,10 +3720,14 @@ pub fn run() {
             }
 
             // Set up global shortcuts
-            if let Err(e) = setup_global_shortcuts(app.handle()) {
-                log::error!("Failed to setup global shortcuts: {e}");
-                eprintln!("Failed to setup global shortcuts: {e}");
-            }
+            let registered_hotkey = match setup_global_shortcuts(app.handle()) {
+                Ok(hotkey) => hotkey,
+                Err(e) => {
+                    log::error!("Failed to setup global shortcuts: {e}");
+                    eprintln!("Failed to setup global shortcuts: {e}");
+                    None
+                }
+            };
 
             if let Ok(settings) = load_app_settings(app.handle()) {
                 if local_runtime_selected(&settings) && settings.local_slm_auto_start {
@@ -3742,12 +3764,12 @@ pub fn run() {
             }
 
             // A manual launch shows nothing else (the tray icon may sit in the overflow),
-            // so say where the app went. Autostart and update relaunches pass --minimized.
-            if !std::env::args().any(|arg| arg == "--minimized") {
+            // so say where the app went, naming only a shortcut that was actually registered.
+            let notice_hotkey = registered_hotkey.filter(|hotkey| {
+                !hotkey.trim().is_empty() && !launched_minimized(std::env::args())
+            });
+            if let Some(hotkey) = notice_hotkey {
                 use tauri_plugin_notification::NotificationExt;
-                let hotkey = load_app_settings(app.handle())
-                    .map(|settings| settings.global_hotkey)
-                    .unwrap_or_else(|_| "ctrl+shift+h".to_string());
                 if let Err(e) = app
                     .notification()
                     .builder()
