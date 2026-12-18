@@ -7,7 +7,7 @@ const input = byId('when');
 const picker = byId('manual');
 const day = byId('day');
 const hour = byId('hour');
-const select = byId('format');
+const list = byId('formats');
 const code = byId('code');
 const message = byId('status');
 const choices = byId('choices');
@@ -19,6 +19,7 @@ let composing = false;
 const copy = byId('copy');
 const keys = Object.keys(formats);
 let current;
+let selected;
 let pending;
 let reset;
 let revision = 0;
@@ -27,8 +28,8 @@ function updateClock() {
   if (current?.status === 'empty') displayClocks(current);
   if (current?.status === 'resolved') {
     const relative = format(current, 'R');
-    select.options[keys.indexOf('R')].text = formats.R + ' · ' + relative;
-    if (select.value === 'R') byId('preview').textContent = relative;
+    list.children[keys.indexOf('R')].firstChild.textContent = relative;
+    if (selected === 'R') byId('preview').textContent = relative;
   }
 }
 
@@ -93,10 +94,21 @@ function previewDetails(value, conversion) {
   return conversion ? fixed + ' · ' + conversion : fixed;
 }
 
+function span(text, className = '') {
+  const element = document.createElement('span');
+  element.className = className;
+  element.textContent = text;
+  return element;
+}
+
 function setFormat(value) {
   clearCopy();
-  select.value = value;
-  byId('format-name').textContent = formats[value];
+  selected = value;
+  for (const row of list.children) {
+    const on = row.dataset.code === value;
+    row.setAttribute('aria-selected', String(on));
+    row.tabIndex = on ? 0 : -1;
+  }
   byId('preview').textContent = format(current, value);
   code.value = markup(current, value);
   const full = format(current, 'F') + ' (' + zone + ')';
@@ -127,8 +139,16 @@ function show(next) {
   byId('preview').textContent = '';
   byId('description').textContent = '';
   if (resolved) {
-    select.replaceChildren(...keys.map(key =>
-      new Option(formats[key] + ' · ' + format(current, key), key)));
+    list.replaceChildren(...keys.map(key => {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.setAttribute('role', 'option');
+      row.dataset.code = key;
+      row.append(span(format(current, key)));
+      if (key === current.code) row.append(span('Recommended', 'tag'));
+      row.append(span(formats[key], 'name'));
+      return row;
+    }));
     setFormat(current.code);
     return;
   }
@@ -227,7 +247,27 @@ cloud.addEventListener('change', () => {
   catch { cloud.checked = false; }
   if (picker.hidden && current.status !== 'resolved') updateText();
 });
-select.addEventListener('change', () => setFormat(select.value));
+function step(delta) {
+  setFormat(keys[(keys.indexOf(selected) + delta + keys.length) % keys.length]);
+  const row = list.children[keys.indexOf(selected)];
+  row.scrollIntoView({ block: 'nearest' });
+  return row;
+}
+// A click picks a format without taking the caret out of the text field.
+list.addEventListener('mousedown', event => event.preventDefault());
+list.addEventListener('click', event => {
+  const row = event.target.closest('button');
+  if (row) setFormat(row.dataset.code);
+});
+list.addEventListener('keydown', event => {
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    step(event.key === 'ArrowDown' ? 1 : -1).focus();
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    if (!event.repeat) submit();
+  }
+});
 code.addEventListener('click', () => code.select());
 window.addEventListener('storage', event => {
   if (event.key !== cloudPreference && event.key !== null) return;
@@ -259,7 +299,7 @@ input.addEventListener('keydown', event => {
     const delta = event.key === 'ArrowDown' ? 1 : -1;
     if (current.status === 'resolved') {
       event.preventDefault();
-      setFormat(keys[(select.selectedIndex + delta + keys.length) % keys.length]);
+      step(delta);
     } else if (current.status === 'choose') {
       event.preventDefault();
       (delta === 1 ? choices.firstElementChild : choices.lastElementChild)?.focus();

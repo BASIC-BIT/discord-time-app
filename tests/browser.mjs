@@ -55,7 +55,7 @@ async function exercise(engine) {
     const input = page.locator('#when');
     const code = page.locator('#code');
     const copy = page.locator('#copy');
-    const selected = () => page.locator('#format').inputValue();
+    const selected = () => page.locator('#formats [aria-selected=true]').getAttribute('data-code');
     const state = () => page.locator('#generator').getAttribute('data-state');
     const ready = mode => page.locator('#generator[data-state="' + mode + '"]').waitFor();
     const faces = page.locator('.city time');
@@ -91,6 +91,8 @@ async function exercise(engine) {
     assert.equal(await code.inputValue(), '<t:1797285600:f>');
     await input.press('ArrowDown');
     assert.equal(await selected(), 'R');
+    assert.equal(await page.locator('#formats .tag').locator('..').getAttribute('data-code'), 'f');
+    assert.equal(await page.locator('#formats button').count(), 9);
     await input.press('Enter');
     assert.equal(await page.evaluate(() => window.written.at(-1)), '<t:1797285600:R>');
     assert.match(await copy.innerText(), /Copied/);
@@ -99,7 +101,12 @@ async function exercise(engine) {
     assert.equal(await code.inputValue(), '');
     await page.getByRole('button', { name: 'In 30 minutes' }).click();
     assert.equal(await code.inputValue(), '<t:1797276600:R>');
-    await page.locator('#format').selectOption('F');
+    await page.locator('#formats [data-code=F]').click();
+    assert.equal(await focused(), true);
+    await page.locator('#formats [data-code=F]').press('ArrowUp');
+    assert.equal(await selected(), 'D');
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.code), 'F');
     await copy.click();
     assert.equal(await page.evaluate(() => window.written.at(-1)), '<t:1797276600:F>');
 
@@ -247,7 +254,7 @@ async function exercise(engine) {
       await input.fill('Friday at 8pm Pacific');
       assert.ok(Math.abs((await input.boundingBox()).y - top) < 1, 'Input moved at ' + width);
       await input.fill('5pm');
-      await page.locator('#format').selectOption('F');
+      await page.locator('#formats [data-code=F]').click();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, String(width));
       const bounds = await copy.boundingBox();
       assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);

@@ -17,8 +17,8 @@
   <meta property="og:image" content="https://hammeroverlay.basicbit.net/assets/web-preview.png?v=2">
   <meta property="og:image:alt" content="HammerOverlay showing the same time in Los Angeles and Tokyo">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="/home.css?v=4">
-  <script type="module" src="/app.js?v=3"></script>
+  <link rel="stylesheet" href="/home.css?v=5">
+  <script type="module" src="/app.js?v=4"></script>
 </head>
 <body>
   <svg aria-hidden="true" class="sprite" xmlns="http://www.w3.org/2000/svg">
@@ -87,13 +87,11 @@
             <div id="result" hidden>
               <div class="preview-heading">
                 <h2><svg aria-hidden="true"><use href="#discord"/></svg>Preview</h2>
-                <label class="format">
-                  <span id="format-name">Date &amp; time</span><svg aria-hidden="true"><use href="#chevron"/></svg>
-                  <select id="format" aria-label="Timestamp format"></select>
-                </label>
+                <span class="format-hint" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd>format</span>
               </div>
+              <div id="formats" role="listbox" aria-label="Timestamp format"></div>
               <div class="stamp" aria-live="polite">
-                <span id="preview" aria-describedby="description"></span>
+                <span id="preview" class="sr" aria-describedby="description"></span>
                 <span class="sr" id="description"></span>
                 <div id="zone-info" hidden></div>
               </div>
