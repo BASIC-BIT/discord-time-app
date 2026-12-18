@@ -717,7 +717,7 @@ const start = async () => {
     getDatabase(config.dbPath, config.telemetryRetentionDays);
 
     await server.listen({
-      host: '0.0.0.0',
+      host: process.env['HOST'] || '127.0.0.1',
       port: config.port
     });
 
