@@ -394,7 +394,7 @@ export function Settings({ onClose }: SettingsProps) {
         </div>
 
         <div className="settings-content">
-          <DeveloperOnly><HostedAccount /></DeveloperOnly>
+          <HostedAccount />
           <div className="setting-group">
             <h3>Startup</h3>
             <label className="setting-item">
@@ -464,7 +464,8 @@ export function Settings({ onClose }: SettingsProps) {
                     type="checkbox"
                     checked={settings.local_slm_enabled}
                     aria-describedby="slm-parsing-help"
-                    onChange={(e) => handleSettingChange('local_slm_enabled', e.target.checked)}
+                    // Release only offers the hosted model, so the toggle always means hosted.
+                    onChange={(e) => setSettings(prev => ({ ...prev, local_slm_enabled: e.target.checked, slm_mode: 'hosted' }))}
                   />
                   <span>Enable SLM parsing</span>
                 </label>

@@ -4,8 +4,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { HostedAccount } from './HostedAccount';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
-const fake = vi.hoisted(() => ({ status: vi.fn(), start: vi.fn(), cancel: vi.fn(), open: vi.fn(), restore: vi.fn(async () => {}), changed: (() => {}) as () => void }));
+const fake = vi.hoisted(() => ({ developer: true, status: vi.fn(), start: vi.fn(), cancel: vi.fn(), open: vi.fn(), restore: vi.fn(async () => {}), changed: (() => {}) as () => void }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async (_: string, callback: () => void) => { fake.changed = callback; return () => {}; }) }));
+vi.mock('../lib/developerSettings', () => ({ get DEVELOPER_SETTINGS() { return fake.developer; } }));
 vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ writeText: vi.fn(async () => {}) }));
 vi.mock('../lib/hosted-auth', () => ({ hostedConfigured: true, getHostedAuthStatus: fake.status, startHostedSignIn: fake.start, cancelHostedSignIn: fake.cancel, openHostedSignInBrowser: fake.open, restoreHostedSignInWindow: fake.restore, signOutHostedAuth: vi.fn() }));
 const signedOut = { configured: true, phase: 'signed_out', error: null };
@@ -14,6 +15,7 @@ let container: HTMLDivElement;
 let root: Root;
 beforeEach(() => {
   vi.clearAllMocks();
+  fake.developer = true;
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   fake.status.mockResolvedValue(signedOut); fake.start.mockResolvedValue(pending); fake.cancel.mockResolvedValue(signedOut); fake.open.mockResolvedValue(undefined);
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
@@ -92,4 +94,11 @@ it('dismisses an idle prompt after a result without dismissing pending browser a
   expect(dismiss).not.toHaveBeenCalled();
   await click('Cancel');
   expect(dismiss).toHaveBeenCalledOnce();
+});
+it('hides sign-in from release builds but keeps sign-out for someone already signed in', async () => {
+  fake.developer = false;
+  await render(); expect(container.querySelector('[aria-label="Account"]')).toBeNull();
+  await act(async () => root.unmount()); root = createRoot(container);
+  fake.status.mockResolvedValue({ ...signedOut, phase: 'signed_in' });
+  await render(); expect(container.textContent).toContain('Sign out');
 });

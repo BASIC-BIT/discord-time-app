@@ -64,7 +64,6 @@ it('shows release users a short list and saves hidden values untouched', async (
     for (const hidden of ['SLM Parsing', 'Runtime:', 'Refresh', 'Start Local SLM', 'deterministic preflight', 'reference routing', 'routing comparisons']) {
       expect(text).not.toContain(hidden);
     }
-    expect(container.querySelector('[aria-label="Account"]')).toBeNull();
     expect(vi.mocked(invoke).mock.calls.map(call => call[0])).not.toContain('get_local_slm_status');
 
     const slmToggle = container.querySelector<HTMLInputElement>('input[aria-describedby="slm-parsing-help"]')!;
@@ -72,7 +71,7 @@ it('shows release users a short list and saves hidden values untouched', async (
     await act(async () => [...container.querySelectorAll('button')].find(button => button.textContent === 'Save Settings')!.click());
 
     const saveCall = vi.mocked(invoke).mock.calls.find(call => call[0] === 'save_settings');
-    expect(saveCall?.[1]).toEqual({ settings: { ...saved, local_slm_enabled: false } });
+    expect(saveCall?.[1]).toEqual({ settings: { ...saved, local_slm_enabled: false, slm_mode: 'hosted' } });
     expect(vi.mocked(invoke).mock.calls.map(call => call[0])).not.toContain('get_local_slm_status');
   } finally {
     fake.developer = true;

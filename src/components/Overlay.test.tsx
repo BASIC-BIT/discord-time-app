@@ -297,13 +297,13 @@ it('shows release users a plain cloud limit message without sign-in', async () =
   expect(container.textContent).not.toContain('Sign in');
 });
 
-it('keeps the local error without sign-in in release when guest access is disabled', async () => {
+it('tells release users plainly when guest access is disabled', async () => {
   fake.developer = false;
   fake.parse.mockRejectedValue(new TimeParserAPIError('RunPod is warming', 400, 'parse_failed', undefined, undefined, true));
   fake.hosted.mockRejectedValue(new TimeParserAPIError('Sign in.',401,'sign_in_required'));
   const { type } = await renderOverlay();
   await type('5pms'); await act(async()=>vi.advanceTimersByTimeAsync(1200));
-  expect(container.querySelector('.status-line')?.textContent).toContain('RunPod is warming');
+  expect(container.querySelector('.status-line')?.textContent).toBe('Cloud parsing is unavailable right now. Simple times still work.');
   expect(container.querySelector('[aria-label="Account"]')).toBeNull();
 });
 

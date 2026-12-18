@@ -79,8 +79,10 @@ function failedRequest(error: unknown, events: ParseEvents, canRetryClipboardWit
 }
 
 function hostedFailureMessage(failure: TimeParserAPIError, localMessage: string): string {
-  if (failure.code === 'sign_in_required') return localMessage ?? failure.message;
-  // Release builds cannot sign in, so a spent guest allowance gets a plain message.
+  // Release builds cannot sign in, so both sign-in prompts become plain messages.
+  if (failure.code === 'sign_in_required') {
+    return DEVELOPER_SETTINGS ? localMessage ?? failure.message : 'Cloud parsing is unavailable right now. Simple times still work.';
+  }
   if (!DEVELOPER_SETTINGS && failure.offerSignIn && failure.code === 'shared_limit') {
     return 'Cloud limit reached for today. Simple times still work.';
   }

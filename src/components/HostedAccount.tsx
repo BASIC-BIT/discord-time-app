@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { DEVELOPER_SETTINGS } from '../lib/developerSettings';
 import { listen } from '@tauri-apps/api/event';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { cancelHostedSignIn, getHostedAuthStatus, hostedConfigured, openHostedSignInBrowser, restoreHostedSignInWindow, signOutHostedAuth, startHostedSignIn, type HostedAuthStatus } from '../lib/hosted-auth';
@@ -171,9 +172,10 @@ function AccountDetails({ account }: { account: AccountState }) {
 export function HostedAccount({ compact = false, dismissWhenIdle = false, onSignedIn, onDismiss }: HostedAccountProps) {
   const account = useHostedAccount({ dismissWhenIdle, onSignedIn, onDismiss });
   const { status, busy, error } = account;
-  if (!hostedConfigured) return null;
   const pending = status?.phase === 'pending';
   const signedIn = status?.phase === 'signed_in';
+  // Release builds do not offer sign-in, but someone already signed in can still see it and sign out.
+  if (!hostedConfigured || !(DEVELOPER_SETTINGS || signedIn)) return null;
   const message = error ?? status?.error;
   return <section className={compact ? 'account-panel account-panel-compact' : 'setting-group account-panel'} aria-label="Account">
     {!compact && <h3>Account</h3>}
