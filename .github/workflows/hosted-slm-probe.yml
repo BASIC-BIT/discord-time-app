@@ -48,7 +48,7 @@ jobs:
       - name: Check the website is up
         if: ${{ !cancelled() }}
         run: |
-          if ! body=$(curl --silent --show-error --fail --max-time 30 https://hammeroverlay.basicbit.net/); then
+          if ! body=$(curl --silent --show-error --fail --location --retry 2 --retry-all-errors --max-time 30 https://hammeroverlay.basicbit.net/); then
             echo "::error::Website https://hammeroverlay.basicbit.net/ is down (request failed)"
             exit 1
           fi

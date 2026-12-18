@@ -3767,7 +3767,10 @@ pub fn run() {
             // A manual launch shows nothing else (the tray icon may sit in the overflow),
             // so say where the app went, naming only a shortcut that was actually registered.
             let notice_hotkey = registered_hotkey.filter(|hotkey| {
-                !hotkey.trim().is_empty() && !launched_minimized(std::env::args())
+                !hotkey.trim().is_empty()
+                    && !launched_minimized(
+                        std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
+                    )
             });
             if let Some(hotkey) = notice_hotkey {
                 use tauri_plugin_notification::NotificationExt;
