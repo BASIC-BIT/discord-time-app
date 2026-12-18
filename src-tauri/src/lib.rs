@@ -2141,6 +2141,7 @@ fn start_time_parser_service(app: &AppHandle, start: SidecarStart) {
     command
         .arg(child_process_path(&entrypoint))
         .current_dir(child_process_path(&api_root))
+        .env("HOST", "127.0.0.1")
         .env("PORT", TIME_PARSER_PORT.to_string())
         .env("STATIC_API_KEY", &api_key)
         .env("NODE_ENV", "production")

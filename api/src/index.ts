@@ -721,7 +721,7 @@ const start = async () => {
       port: config.port
     });
 
-    console.log(`Server listening on port ${config.port}`);
+    console.log(`Server listening on port ${config.port} (host ${process.env['HOST'] || '127.0.0.1'})`);
     console.log(`Health check available at: http://localhost:${config.port}/health`);
   } catch (error) {
     console.error('Failed to start server:', error);
