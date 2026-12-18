@@ -1,7 +1,7 @@
 name: Hosted SLM probe
 
-# Daily synthetic probe of the hosted temporal model so an unattended endpoint has an alarm:
-# GitHub emails the repo owner when a scheduled run fails.
+# Daily synthetic probe of the hosted temporal model, the website and the Convex guest relay so
+# unattended endpoints have an alarm: GitHub emails the repo owner when a scheduled run fails.
 # Each probe deliberately wakes the scale-to-zero worker once a day (about 3 cents).
 
 on:
@@ -44,3 +44,32 @@ jobs:
             [ "$attempt" -lt 3 ] && sleep 20
           done
           exit 1
+
+      - name: Check the website is up
+        if: ${{ !cancelled() }}
+        run: |
+          if ! body=$(curl --silent --show-error --fail --max-time 30 https://hammeroverlay.basicbit.net/); then
+            echo "::error::Website https://hammeroverlay.basicbit.net/ is down (request failed)"
+            exit 1
+          fi
+          if ! printf '%s' "$body" | grep -q 'id="formats"'; then
+            echo "::error::Website https://hammeroverlay.basicbit.net/ is up but the page has no id=\"formats\" element"
+            exit 1
+          fi
+          echo "website is up"
+
+      - name: Check the Convex guest relay is up
+        if: ${{ !cancelled() }}
+        run: |
+          # The same free read-only query the website sends before any parse.
+          if ! body=$(curl --silent --show-error --fail --max-time 30 -H 'Content-Type: application/json' \
+              -d '{"path":"limits:guestFallbackEnabled","args":{},"format":"json"}' \
+              https://small-fly-637.convex.cloud/api/query); then
+            echo "::error::Convex guest relay https://small-fly-637.convex.cloud is down (request failed)"
+            exit 1
+          fi
+          if ! printf '%s' "$body" | grep -q '"status":"success"' || ! printf '%s' "$body" | grep -q '"value":true'; then
+            echo "::error::Convex guest relay is up but guest access is not enabled: ${body:0:500}"
+            exit 1
+          fi
+          echo "Convex guest relay is up and guest access is enabled"
