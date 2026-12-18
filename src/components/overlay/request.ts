@@ -3,6 +3,7 @@ import { sendNotification } from '@tauri-apps/plugin-notification';
 import { createAPIClient, TimeParserAPIError, type ParseResponse } from '../../lib/api-client';
 import { canUseHostedFallback, parseHostedTime } from '../../lib/hosted-parser';
 import { parseFallback } from '../../lib/parse';
+import { DEVELOPER_SETTINGS } from '../../lib/developerSettings';
 
 export type ParseRequest = {
   text: string;
@@ -98,7 +99,9 @@ try {
   } catch (hostedError) {
   if (hostedError instanceof Error && hostedError.name === 'AbortError') throw hostedError;
   const failure = hostedError instanceof TimeParserAPIError ? hostedError : new TimeParserAPIError('Smart fallback is unavailable. Try again shortly.', 503);
-  const message = failure.code === 'sign_in_required' ? localMessage ?? failure.message : failure.message;
+  const message = failure.code === 'sign_in_required' ? localMessage ?? failure.message
+    : !DEVELOPER_SETTINGS && failure.offerSignIn && failure.code === 'shared_limit' ? 'Cloud limit reached for today. Simple times still work.'
+    : failure.message;
     const error = new TimeParserAPIError(message, failure.status, failure.code, failure.alternatives, failure.generationId,
       failure.endpointWarming, failure.llmFallbackAttempted, failure.ambiguousTimeZone, failure.offerSignIn);
   setCanRetryFallback(failure.code !== 'parse_timeout' && (failure.code === 'rate_limited' || (failure.status ?? 0) >= 500));
@@ -119,7 +122,8 @@ export function warnAboutCopiedResult(): void {
 }
 
 export function shouldOfferSignIn(error: Error | null): boolean {
-  return error instanceof TimeParserAPIError && (error.code === 'sign_in_required' || !!error.offerSignIn);
+  // Release builds never offer sign-in; stored credentials still work silently in hosted-parser.ts.
+  return DEVELOPER_SETTINGS && error instanceof TimeParserAPIError && (error.code === 'sign_in_required' || !!error.offerSignIn);
 }
 
 export function offlineEstimate(text: string, hasClient: boolean, isFromClipboard: boolean, hasDiscordReference: boolean) {
