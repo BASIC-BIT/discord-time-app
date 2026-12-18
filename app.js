@@ -16,7 +16,6 @@ const cloud = byId('cloud');
 const cloudPreference = 'hammeroverlay-cloud-parsing';
 let delay;
 let composing = false;
-const copy = byId('copy');
 const keys = Object.keys(formats);
 let current;
 let selected;
@@ -73,9 +72,6 @@ function displayClocks(result) {
 function clearCopy() {
   clearTimeout(reset);
   revision++;
-  copy.classList.remove('copied');
-  byId('copy-label').textContent = 'Copy timestamp';
-  byId('copy-icon').setAttribute('href', '#duplicate');
   byId('copy-status').textContent = '';
   byId('copy-status').className = 'sr';
 }
@@ -132,7 +128,6 @@ function show(next) {
   byId('notice').hidden = resolved || current.status === 'empty';
   byId('notice').setAttribute('aria-busy', String(busy));
   retry.hidden = current.status !== 'cloud' || !current.message;
-  copy.disabled = !resolved;
   choices.replaceChildren();
   message.textContent = '';
   code.value = '';
@@ -145,7 +140,6 @@ function show(next) {
       row.setAttribute('role', 'option');
       row.dataset.code = key;
       row.append(span(format(current, key)));
-      if (key === current.code) row.append(span('Recommended', 'tag'));
       row.append(span(formats[key], 'name'));
       return row;
     }));
@@ -161,7 +155,7 @@ function show(next) {
     button.textContent = item.caption;
     button.addEventListener('click', () => {
       show(item);
-      (picker.hidden ? input : copy).focus({ preventScroll: true });
+      (picker.hidden ? input : list.querySelector('[tabindex="0"]')).focus({ preventScroll: true });
     });
     choices.append(button);
   }
@@ -212,10 +206,8 @@ async function copyResult() {
   try {
     await navigator.clipboard.writeText(value);
     if (copyRevision !== revision) return;
-    copy.classList.add('copied');
-    byId('copy-label').textContent = 'Copied!';
-    byId('copy-icon').setAttribute('href', '#tick');
-    byId('copy-status').textContent = 'Timestamp copied.';
+    byId('copy-status').className = 'toast';
+    byId('copy-status').textContent = 'Copied. Paste it in Discord.';
     clearTimeout(reset);
     reset = setTimeout(clearCopy, 2000);
   } catch {
@@ -253,11 +245,13 @@ function step(delta) {
   row.scrollIntoView({ block: 'nearest' });
   return row;
 }
-// A click picks a format without taking the caret out of the text field.
+// A click copies a format without taking the caret out of the text field.
 list.addEventListener('mousedown', event => event.preventDefault());
 list.addEventListener('click', event => {
   const row = event.target.closest('button');
-  if (row) setFormat(row.dataset.code);
+  if (!row) return;
+  setFormat(row.dataset.code);
+  void copyResult();
 });
 list.addEventListener('keydown', event => {
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {

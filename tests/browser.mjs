@@ -54,7 +54,8 @@ async function exercise(engine) {
     await page.goto(origin);
     const input = page.locator('#when');
     const code = page.locator('#code');
-    const copy = page.locator('#copy');
+    const toast = page.locator('#copy-status.toast');
+    const formatList = page.locator('#formats');
     const selected = () => page.locator('#formats [aria-selected=true]').getAttribute('data-code');
     const state = () => page.locator('#generator').getAttribute('data-state');
     const ready = mode => page.locator('#generator[data-state="' + mode + '"]').waitFor();
@@ -66,8 +67,7 @@ async function exercise(engine) {
     assert.equal(await input.inputValue(), '');
     assert.equal(await input.getAttribute('placeholder'), 'Tomorrow at 7pm');
     assert.equal(await code.inputValue(), '');
-    assert.equal(await copy.isVisible(), false);
-    assert.equal(await copy.isDisabled(), true);
+    assert.equal(await formatList.isVisible(), false);
     await page.keyboard.press('Enter');
     assert.deepEqual(await page.evaluate(() => window.written), []);
     assert.equal(calls.length, 0);
@@ -91,27 +91,30 @@ async function exercise(engine) {
     assert.equal(await code.inputValue(), '<t:1797285600:f>');
     await input.press('ArrowDown');
     assert.equal(await selected(), 'R');
-    assert.equal(await page.locator('#formats .tag').locator('..').getAttribute('data-code'), 'f');
     assert.equal(await page.locator('#formats button').count(), 9);
     await input.press('Enter');
     assert.equal(await page.evaluate(() => window.written.at(-1)), '<t:1797285600:R>');
-    assert.match(await copy.innerText(), /Copied/);
+    assert.match(await toast.innerText(), /Copied/);
     await input.press('Escape');
     assert.equal(await state(), 'empty');
     assert.equal(await code.inputValue(), '');
     await page.getByRole('button', { name: 'In 30 minutes' }).click();
     assert.equal(await code.inputValue(), '<t:1797276600:R>');
+    assert.equal(await toast.count(), 0);
     await page.locator('#formats [data-code=F]').click();
+    assert.equal(await page.evaluate(() => window.written.at(-1)), '<t:1797276600:F>');
+    assert.match(await toast.innerText(), /Copied/);
     assert.equal(await focused(), true);
     await page.locator('#formats [data-code=F]').press('ArrowUp');
     assert.equal(await selected(), 'D');
+    assert.equal(await page.evaluate(() => window.written.at(-1)), '<t:1797276600:F>');
+    await page.keyboard.press('Enter');
+    assert.equal(await page.evaluate(() => window.written.at(-1)), '<t:1797276600:D>');
     await page.keyboard.press('ArrowDown');
     assert.equal(await page.evaluate(() => document.activeElement.dataset.code), 'F');
-    await copy.click();
-    assert.equal(await page.evaluate(() => window.written.at(-1)), '<t:1797276600:F>');
 
     await page.evaluate(() => { window.denyCopy = true; });
-    await copy.click();
+    await page.locator('#formats [data-code=F]').click();
     assert.equal(await code.evaluate(el => el.selectionEnd - el.selectionStart), (await code.inputValue()).length);
     assert.equal(await page.locator('.copy-help').isVisible(), true);
     await page.evaluate(() => { window.denyCopy = false; });
@@ -223,7 +226,7 @@ async function exercise(engine) {
     assert.equal(await state(), 'cloud', 'Enter must not send a draft early');
     await ready('invalid');
     assert.equal(await code.inputValue(), '');
-    assert.equal(await copy.isVisible(), false);
+    assert.equal(await formatList.isVisible(), false);
 
     response = { status: 'error', errorData: { code: 'parse_timeout' } };
     await input.fill('last week');
@@ -256,7 +259,7 @@ async function exercise(engine) {
       await input.fill('5pm');
       await page.locator('#formats [data-code=F]').click();
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, String(width));
-      const bounds = await copy.boundingBox();
+      const bounds = await page.locator('#formats [data-code=F]').boundingBox();
       assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width);
     }
     await page.locator('.how-link').click();

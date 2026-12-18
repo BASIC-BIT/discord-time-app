@@ -17,15 +17,12 @@
   <meta property="og:image" content="https://hammeroverlay.basicbit.net/assets/web-preview.png?v=2">
   <meta property="og:image:alt" content="HammerOverlay showing the same time in Los Angeles and Tokyo">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="stylesheet" href="/home.css?v=5">
-  <script type="module" src="/app.js?v=4"></script>
+  <link rel="stylesheet" href="/home.css?v=6">
+  <script type="module" src="/app.js?v=5"></script>
 </head>
 <body>
   <svg aria-hidden="true" class="sprite" xmlns="http://www.w3.org/2000/svg">
     <symbol id="windows" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 2h9.4v9.4H2zm10.6 0H22v9.4h-9.4zM2 12.6h9.4V22H2zm10.6 0H22V22h-9.4z"/></symbol>
-    <symbol id="enter" viewBox="0 0 24 24"><path d="M20 5v10H4m6-6-6 6 6 6"/></symbol>
-    <symbol id="duplicate" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></symbol>
-    <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
     <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="dial" viewBox="0 0 128 128">
       <circle cx="64" cy="64" r="62" stroke="currentColor" stroke-opacity=".32" stroke-width="1"/>
@@ -87,7 +84,7 @@
             <div id="result" hidden>
               <div class="preview-heading">
                 <h2><svg aria-hidden="true"><use href="#discord"/></svg>Preview</h2>
-                <span class="format-hint" aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd>format</span>
+                <span class="format-hint" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd><kbd>Enter</kbd>or click to copy</span><span>Tap to copy</span></span>
               </div>
               <div id="formats" role="listbox" aria-label="Timestamp format"></div>
               <div class="stamp" aria-live="polite">
@@ -97,9 +94,6 @@
               </div>
               <div class="output">
                 <input id="code" aria-label="Discord timestamp code" readonly spellcheck="false">
-                <button id="copy" type="submit" class="primary" disabled>
-                  <svg aria-hidden="true"><use id="copy-icon" href="#duplicate"/></svg><span id="copy-label">Copy timestamp</span><svg class="return" aria-hidden="true"><use href="#enter"/></svg>
-                </button>
               </div>
             </div>
             <div id="notice" hidden>
@@ -108,7 +102,7 @@
               <button id="retry" class="quiet" type="button" hidden>Try again</button>
             </div>
             <p id="copy-status" role="status" class="sr"></p>
-            <span id="keyboard" class="sr">Press Up or Down to change formats. Press Enter to copy.</span>
+            <span id="keyboard" class="sr">Press Up or Down to change formats. Press Enter or select a format to copy.</span>
             <noscript>Enable JavaScript to make timestamps here, or download the Windows app.</noscript>
           </form>
           <div class="city" data-zone="America/Los_Angeles" hidden>
