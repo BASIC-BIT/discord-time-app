@@ -292,7 +292,7 @@ it('shows release users a plain cloud limit message without sign-in', async () =
   const { type } = await renderOverlay();
   await type('5pms');
   await act(async()=>vi.advanceTimersByTimeAsync(1200));
-  expect(container.querySelector('.status-line')?.textContent).toBe('Cloud limit reached for today. Simple times still work.');
+  expect(container.querySelector('.status-line')?.textContent).toBe('Cloud limit reached. Simple times still work.');
   expect(container.querySelector('[aria-label="Account"]')).toBeNull();
   expect(container.textContent).not.toContain('Sign in');
 });

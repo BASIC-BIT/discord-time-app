@@ -84,7 +84,7 @@ function hostedFailureMessage(failure: TimeParserAPIError, localMessage: string)
     return DEVELOPER_SETTINGS ? localMessage ?? failure.message : 'Cloud parsing is unavailable right now. Simple times still work.';
   }
   if (!DEVELOPER_SETTINGS && failure.offerSignIn && failure.code === 'shared_limit') {
-    return 'Cloud limit reached for today. Simple times still work.';
+    return 'Cloud limit reached. Simple times still work.';
   }
   return failure.message;
 }
