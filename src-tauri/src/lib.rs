@@ -2341,6 +2341,12 @@ mod sidecar_adoption_tests {
     use super::*;
 
     #[test]
+    fn hotkey_displays_with_spaced_capitals() {
+        assert_eq!(display_hotkey("ctrl+shift+h"), "Ctrl + Shift + H");
+        assert_eq!(display_hotkey("Ctrl+Alt+F12"), "Ctrl + Alt + F12");
+    }
+
+    #[test]
     fn unhealthy_port_spawns() {
         assert!(matches!(
             sidecar_action(None, false, "0.1.7", SidecarStart::Startup),
@@ -3593,6 +3599,21 @@ fn setup_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::error::Err
     Ok(())
 }
 
+/// "ctrl+shift+h" -> "Ctrl + Shift + H"
+fn display_hotkey(hotkey: &str) -> String {
+    hotkey
+        .split('+')
+        .map(|part| {
+            let mut chars = part.trim().chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" + ")
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Check for single instance
@@ -3718,6 +3739,24 @@ pub fn run() {
                 let _ = window.hide();
             } else {
                 log::warn!("Main window not found during startup");
+            }
+
+            // A manual launch shows nothing else (the tray icon may sit in the overflow),
+            // so say where the app went. Autostart and update relaunches pass --minimized.
+            if !std::env::args().any(|arg| arg == "--minimized") {
+                use tauri_plugin_notification::NotificationExt;
+                let hotkey = load_app_settings(app.handle())
+                    .map(|settings| settings.global_hotkey)
+                    .unwrap_or_else(|_| "ctrl+shift+h".to_string());
+                if let Err(e) = app
+                    .notification()
+                    .builder()
+                    .title("HammerOverlay is running")
+                    .body(format!("Press {} to open it.", display_hotkey(&hotkey)))
+                    .show()
+                {
+                    log::warn!("Failed to show the startup notification: {e}");
+                }
             }
 
             log::info!("HammerOverlay startup completed successfully");
