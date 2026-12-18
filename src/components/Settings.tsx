@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { observeSettingsWindow } from './settingsWindow';
@@ -154,6 +154,15 @@ function SlmStatus({ slmStatus, hostedSelected, settingsDirty }: SlmStatusProps)
       )}
     </div>
   );
+}
+
+// Release builds show a short Settings screen; development builds show everything.
+function DeveloperOnly({ children }: { children: ReactNode }) {
+  return DEVELOPER_SETTINGS ? <>{children}</> : null;
+}
+
+function ReleaseOnly({ children }: { children: ReactNode }) {
+  return DEVELOPER_SETTINGS ? null : <>{children}</>;
 }
 
 export function Settings({ onClose }: SettingsProps) {
@@ -385,7 +394,7 @@ export function Settings({ onClose }: SettingsProps) {
         </div>
 
         <div className="settings-content">
-          {DEVELOPER_SETTINGS && <HostedAccount />}
+          <DeveloperOnly><HostedAccount /></DeveloperOnly>
           <div className="setting-group">
             <h3>Startup</h3>
             <label className="setting-item">
@@ -449,8 +458,7 @@ export function Settings({ onClose }: SettingsProps) {
                   void openUrl(event.currentTarget.href).catch(() => setError('Could not open the privacy policy.'));
                 }}>Privacy policy</a>
             </p>
-            {!DEVELOPER_SETTINGS && (
-              <>
+            <ReleaseOnly>
                 <label className="setting-item">
                   <input
                     type="checkbox"
@@ -463,10 +471,8 @@ export function Settings({ onClose }: SettingsProps) {
                 <p className="setting-help" id="slm-parsing-help">
                   Sends harder times to HammerOverlay’s hosted model on RunPod.
                 </p>
-              </>
-            )}
-            {DEVELOPER_SETTINGS && (
-            <>
+            </ReleaseOnly>
+            <DeveloperOnly>
             <label className="setting-item">
               <input
                 type="checkbox"
@@ -492,11 +498,10 @@ export function Settings({ onClose }: SettingsProps) {
               />
               <span>Record legacy-versus-safe routing comparisons</span>
             </label>
-            </>
-            )}
+            </DeveloperOnly>
           </div>
 
-          {DEVELOPER_SETTINGS && (
+          <DeveloperOnly>
           <div className="setting-group local-slm-group">
             <h3>SLM Parsing</h3>
             <p className="setting-help">
@@ -677,7 +682,7 @@ export function Settings({ onClose }: SettingsProps) {
               )}
             </div>
           </div>
-          )}
+          </DeveloperOnly>
 
           <div className="setting-group">
             <h3>Appearance</h3>

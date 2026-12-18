@@ -78,6 +78,15 @@ function failedRequest(error: unknown, events: ParseEvents, canRetryClipboardWit
   return { result: null, apiError, canRetryClipboardWithCloud };
 }
 
+function hostedFailureMessage(failure: TimeParserAPIError, localMessage: string): string {
+  if (failure.code === 'sign_in_required') return localMessage ?? failure.message;
+  // Release builds cannot sign in, so a spent guest allowance gets a plain message.
+  if (!DEVELOPER_SETTINGS && failure.offerSignIn && failure.code === 'shared_limit') {
+    return 'Cloud limit reached for today. Simple times still work.';
+  }
+  return failure.message;
+}
+
 async function requestHostedParse(request: ParseRequest, events: ParseEvents, fallbackError: TimeParserAPIError): Promise<ParseOutcome | undefined> {
   const { text, timezone, referenceInstant, requestId, signal, active } = request;
   const { clearProgressTimers, setParseProgressMessage, setGenerationId, setEndpointWarming, setCanRetryFallback } = events;
@@ -99,9 +108,7 @@ try {
   } catch (hostedError) {
   if (hostedError instanceof Error && hostedError.name === 'AbortError') throw hostedError;
   const failure = hostedError instanceof TimeParserAPIError ? hostedError : new TimeParserAPIError('Smart fallback is unavailable. Try again shortly.', 503);
-  const message = failure.code === 'sign_in_required' ? localMessage ?? failure.message
-    : !DEVELOPER_SETTINGS && failure.offerSignIn && failure.code === 'shared_limit' ? 'Cloud limit reached for today. Simple times still work.'
-    : failure.message;
+  const message = hostedFailureMessage(failure, localMessage);
     const error = new TimeParserAPIError(message, failure.status, failure.code, failure.alternatives, failure.generationId,
       failure.endpointWarming, failure.llmFallbackAttempted, failure.ambiguousTimeZone, failure.offerSignIn);
   setCanRetryFallback(failure.code !== 'parse_timeout' && (failure.code === 'rate_limited' || (failure.status ?? 0) >= 500));
