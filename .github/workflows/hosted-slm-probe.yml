@@ -68,8 +68,13 @@ jobs:
             echo "::error::Convex guest relay https://small-fly-637.convex.cloud is down (request failed)"
             exit 1
           fi
-          if ! printf '%s' "$body" | grep -q '"status":"success"' || ! printf '%s' "$body" | grep -q '"value":true'; then
-            echo "::error::Convex guest relay is up but guest access is not enabled: ${body:0:500}"
+          if ! printf '%s' "$body" | jq -e '.status == "success"' > /dev/null; then
+            echo "::error::Convex guest relay is up but the query did not succeed: ${body:0:500}"
             exit 1
+          fi
+          # Guest access being off is a deliberate switch, not an outage.
+          if ! printf '%s' "$body" | jq -e '.value == true' > /dev/null; then
+            echo "::warning::Convex guest relay is up but guest access is switched off: ${body:0:500}"
+            exit 0
           fi
           echo "Convex guest relay is up and guest access is enabled"
