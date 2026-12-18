@@ -340,7 +340,7 @@ export function Settings({ onClose }: SettingsProps) {
         clearTimeout(successTimeoutRef.current);
       }
       
-      setSuccess('Settings saved successfully!');
+      setSuccess('Settings saved.');
       successTimeoutRef.current = setTimeout(() => setSuccess(null), 3000);
     } catch (err) {
       console.error('Failed to save settings:', err);

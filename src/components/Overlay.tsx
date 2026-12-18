@@ -25,7 +25,7 @@ export function Overlay(props: OverlayProps) {
             aria-label="Time expression"
             value={inputText}
             onChange={event => handleInputChange(event.target.value)}
-            placeholder="Enter date/time (e.g., 'tomorrow at 2pm', 'next Friday')"
+            placeholder="Tomorrow at 7pm"
             className="input-textarea"
             rows={2}
           />

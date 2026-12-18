@@ -2141,6 +2141,7 @@ fn start_time_parser_service(app: &AppHandle, start: SidecarStart) {
     command
         .arg(child_process_path(&entrypoint))
         .current_dir(child_process_path(&api_root))
+        .env("HOST", "127.0.0.1")
         .env("PORT", TIME_PARSER_PORT.to_string())
         .env("STATIC_API_KEY", &api_key)
         .env("NODE_ENV", "production")
@@ -2339,6 +2340,20 @@ fn migrate_schema_1_local_slm_defaults(
 #[cfg(test)]
 mod sidecar_adoption_tests {
     use super::*;
+
+    #[test]
+    fn hotkey_displays_with_spaced_capitals() {
+        assert_eq!(display_hotkey("ctrl+shift+h"), "Ctrl + Shift + H");
+        assert_eq!(display_hotkey("Ctrl+Alt+F12"), "Ctrl + Alt + F12");
+    }
+
+    #[test]
+    fn launched_minimized_only_with_the_flag() {
+        let args = |list: &'static [&str]| list.iter().map(|arg| arg.to_string());
+        assert!(launched_minimized(args(&["app.exe", "--minimized"])));
+        assert!(!launched_minimized(args(&["app.exe"])));
+        assert!(!launched_minimized(args(&["app.exe", "--minimized=false"])));
+    }
 
     #[test]
     fn unhealthy_port_spawns() {
@@ -3529,7 +3544,8 @@ fn setup_system_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
-fn setup_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+/// Returns the accelerator that was actually registered, if any.
+fn setup_global_shortcuts(app: &AppHandle) -> Result<Option<String>, Box<dyn std::error::Error>> {
     use tauri_plugin_global_shortcut::ShortcutState;
 
     log::info!("Setting up global shortcuts");
@@ -3563,9 +3579,10 @@ fn setup_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::error::Err
         Ok(())
     })();
 
-    match plugin_result {
+    let registered = match plugin_result {
         Ok(_) => {
             log::info!("Successfully registered global shortcut: {hotkey}");
+            Some(hotkey)
         }
         Err(e) => {
             log::error!("Failed to register hotkey '{hotkey}': {e}");
@@ -3585,12 +3602,35 @@ fn setup_global_shortcuts(app: &AppHandle) -> Result<(), Box<dyn std::error::Err
 
                 app.plugin(fallback_plugin)?;
                 log::info!("Successfully registered fallback hotkey: ctrl+shift+h");
+                Some("ctrl+shift+h".to_string())
+            } else {
+                None
             }
         }
-    }
+    };
 
     log::info!("Global shortcuts setup completed");
-    Ok(())
+    Ok(registered)
+}
+
+/// Autostart and update relaunches pass --minimized.
+fn launched_minimized(mut args: impl Iterator<Item = String>) -> bool {
+    args.any(|arg| arg == "--minimized")
+}
+
+/// "ctrl+shift+h" -> "Ctrl + Shift + H"
+fn display_hotkey(hotkey: &str) -> String {
+    hotkey
+        .split('+')
+        .map(|part| {
+            let mut chars = part.trim().chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect::<String>())
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>()
+        .join(" + ")
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -3631,7 +3671,13 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
         ))
-        .plugin(tauri_plugin_log::Builder::default().build())
+        .plugin(
+            tauri_plugin_log::Builder::default()
+                .level(log::LevelFilter::Info)
+                .max_file_size(5_000_000)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepSome(3))
+                .build(),
+        )
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![
             hosted_auth::get_hosted_auth_status,
@@ -3675,10 +3721,14 @@ pub fn run() {
             }
 
             // Set up global shortcuts
-            if let Err(e) = setup_global_shortcuts(app.handle()) {
-                log::error!("Failed to setup global shortcuts: {e}");
-                eprintln!("Failed to setup global shortcuts: {e}");
-            }
+            let registered_hotkey = match setup_global_shortcuts(app.handle()) {
+                Ok(hotkey) => hotkey,
+                Err(e) => {
+                    log::error!("Failed to setup global shortcuts: {e}");
+                    eprintln!("Failed to setup global shortcuts: {e}");
+                    None
+                }
+            };
 
             if let Ok(settings) = load_app_settings(app.handle()) {
                 if local_runtime_selected(&settings) && settings.local_slm_auto_start {
@@ -3712,6 +3762,27 @@ pub fn run() {
                 let _ = window.hide();
             } else {
                 log::warn!("Main window not found during startup");
+            }
+
+            // A manual launch shows nothing else (the tray icon may sit in the overflow),
+            // so say where the app went, naming only a shortcut that was actually registered.
+            let notice_hotkey = registered_hotkey.filter(|hotkey| {
+                !hotkey.trim().is_empty()
+                    && !launched_minimized(
+                        std::env::args_os().map(|arg| arg.to_string_lossy().into_owned()),
+                    )
+            });
+            if let Some(hotkey) = notice_hotkey {
+                use tauri_plugin_notification::NotificationExt;
+                if let Err(e) = app
+                    .notification()
+                    .builder()
+                    .title("HammerOverlay is running")
+                    .body(format!("Press {} to open it.", display_hotkey(&hotkey)))
+                    .show()
+                {
+                    log::warn!("Failed to show the startup notification: {e}");
+                }
             }
 
             log::info!("HammerOverlay startup completed successfully");

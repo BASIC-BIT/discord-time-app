@@ -51,6 +51,9 @@ RUN mkdir -p /app/data && chown -R appuser:appuser /app
 # Switch to non-root user
 USER appuser
 
+# Listen on all interfaces so the published port reaches the server
+ENV HOST=0.0.0.0
+
 # Expose port
 EXPOSE 8857
 

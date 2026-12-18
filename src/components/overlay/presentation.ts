@@ -43,5 +43,5 @@ export function footerHint({ draft, hasSelectableClarification, hasClarification
       ? '↑↓/Tab to choose range • Enter to copy • Esc to close'
     : epoch !== null
       ? '↑↓/Tab to choose format • Enter to copy • Esc to close'
-      : 'Type a time expression • Esc to close';
+      : 'Type a time • Esc to close';
 }
