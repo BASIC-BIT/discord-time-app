@@ -108,13 +108,11 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
     return revisionRef.current;
   };
 
-  const startBackendProgress = (hasLocalEstimate: boolean, revision: number) => {
+  const startBackendProgress = (revision: number) => {
     clearProgressTimers();
-    setParseProgressMessage(hasLocalEstimate ? 'Checking' : 'APIing');
+    setParseProgressMessage('Checking…');
     progressTimeoutsRef.current = [
-      window.setTimeout(() => { if (revisionRef.current === revision) setParseProgressMessage('Mathing'); }, 1500),
-      window.setTimeout(() => { if (revisionRef.current === revision) setParseProgressMessage('Picking'); }, 3600),
-      window.setTimeout(() => { if (revisionRef.current === revision) setParseProgressMessage('Still working safely'); }, 5000),
+      window.setTimeout(() => { if (revisionRef.current === revision) setParseProgressMessage('Still checking…'); }, 5000),
     ];
   };
 
@@ -253,7 +251,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
     selectionTouchedRef.current = false;
     // Parse as natural language with debounce
     setLoading(true);
-    setParseProgressMessage('Settling');
+    setParseProgressMessage('Checking…');
     const debounceMs = 300;
     debounceTimeoutRef.current = window.setTimeout(() => {
       if (revisionRef.current === revision) void parseInput(inputText.trim(), isClipboardText, revision);
@@ -349,7 +347,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
     resetClarification();
     setGenerationId(null);
     setVerifying(false);
-    setParseProgressMessage('Localing');
+    setParseProgressMessage('Checking…');
 
     try {
       // Check if request was already cancelled
@@ -385,7 +383,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
         referenceInstant: new Date().toISOString(),
         deterministicPreflight, discordReferenceRouting, discordReferenceShadow, useLlmParsing,
       };
-      if (apiClient) startBackendProgress(Boolean(fallbackEpoch), revision);
+      if (apiClient) startBackendProgress(revision);
       else setParseProgressMessage(null);
 
       const outcome = apiClient ? await requestParse(apiClient, request, {
@@ -414,7 +412,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
     }
 
     console.error('Error parsing input:', error);
-    setError('Something went wrong. Please try again or check your internet connection.');
+    setError("Couldn't reach the server. Check your connection, or use the calendar.");
   };
 
   const displayOutcome = (
@@ -474,7 +472,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
     } else if (apiError instanceof TimeParserUnavailableError || apiError instanceof TimeParserTimeoutError) {
       setError(apiError.message);
     } else {
-      setError(apiError?.message ?? 'Could not understand that time expression. Try being more specific like "Jan 15 at 3pm" or "in 2 hours".');
+      setError(apiError?.message ?? 'Couldn\'t read that time. Try "Jan 15 at 3pm" or "in 2 hours".');
     }
   };
 
