@@ -2,13 +2,15 @@
 
 HammerOverlay uses Clerk for sign-in and Convex for the guest and signed-in temporal action and usage records. The action calls OpenAI directly with `gpt-6-luna`. Responses requests use low reasoning for both guest and signed-in requests. The relay and its quotas run in Convex.
 
-This follows the user's decision to keep the relay simple. The earlier Lambda stack and Convex AI Gateway proposals are superseded. Development is deployed; the installed app and release are unchanged.
+Deploy the Convex functions before releasing the desktop client that calls them. This relay replaces the earlier Lambda and Convex AI Gateway proposals.
 
 ## What users get
 
 The hotkey starts the RunPod warmup. Once the desktop confirms that cloud fallback is enabled, it also asks Convex to load the relay. This request carries no expression, clipboard content, account token or install ID. The overlay can start parsing immediately, even if the relay is slow or unavailable.
 
-After a typed edit clears the debounce, the desktop starts refreshing the sign-in token alongside the local parse. Only an eligible local failure starts the signed-out guest availability query. The query carries no expression or install ID and runs during any remaining idle wait. Superseding the edit cancels its fetch. A local result skips the query. Clipboard preload skips preparation.
+After a typed edit clears the debounce, the desktop asks for a sign-in token alongside the local parse. The [native token cache](../src-tauri/src/hosted_auth.rs) reuses a token with more than 60 seconds left. It serializes refreshes and checks the cache again under the lock. Without a stored refresh credential, a cache miss returns signed out without contacting Clerk.
+
+Only an eligible local failure starts the signed-out guest availability query. The query carries no expression or install ID and runs during any remaining idle wait. Superseding the edit cancels its fetch. A local result skips the query. Clipboard preload skips preparation. [Native settings](../src-tauri/src/lib.rs) supply a boolean `use_llm_parsing` even for older profiles, defaulting to `true` when the stored field is absent. If the desktop cannot load a valid preference, it keeps the relay off for that open.
 
 Luna runs only if parsing fails during warmup or a ready RunPod returns a rejected plan. The one-second idle period starts at the last edit, so the initial debounce and parsing time count toward it. A local result or clarification ends the request. Model answers pass schema and deterministic execution checks. OpenAI instant answers also receive a separate final semantic check. Ranges rely on range execution and reference guards.
 
@@ -59,7 +61,7 @@ flowchart TD
 
 ## Implementation
 
-- The anonymous `limits:prewarm` mutation checks a separate deployment-wide token bucket before scheduling the internal `temporal:warm` action. At most one Node warmup can start per 30 seconds. It loads the same module as `temporal:parse` without consuming parse quota or calling a model. The desktop also applies a 30-second cooldown in each webview and bounds its fetch at 10 seconds. Convex can still route the parse to a different worker.
+- The anonymous `limits:prewarm` mutation checks a separate deployment-wide token bucket. Each call costs a function invocation and a bucket read. Only an admitted call updates the bucket and schedules the internal `temporal:warm` action, at most once per 30 seconds. The action loads the same module as `temporal:parse` without consuming parse quota or calling a model. The desktop also applies a 30-second cooldown in each webview and bounds its fetch at 10 seconds. Convex can still route the parse to a different worker.
 - Guest logs separate time before admission, admission itself, planning and verification. Verification includes any Decisions time. Count that time once. Tier counts use the service tier returned by Responses. Compare these values with the action duration and the desktop elapsed time to account for startup and transport.
 - One Convex action accepts text, timezone, reference instant, and request ID. Server code fixes the model, prompts, schema, and reasoning. It checks guest install IDs, input sizes, timezones, and reference times before admitting a request.
 - The desktop supplies a short-lived Clerk OIDC identity token with the desktop OAuth client as its audience. Convex verifies its signature, issuer, and audience. The OpenAI key stays in Convex environment variables.
@@ -76,17 +78,19 @@ flowchart TD
 
 ## Comparing Luna plans
 
-Three independent server settings are enabled in development as of December 30, 2026. Each requires the exact value `true`. Remove a setting or set it to `false` to disable that feature. The deployment controls the settings for signed-in and guest requests. The client cannot choose them.
+Three server settings are enabled in development as of December 30, 2026. Each requires the exact value `true`. The deployment controls the settings for signed-in and guest requests. The client cannot choose them.
 
 - `TEMPORAL_FAST_SERVICE_TIER` requests [Fast mode](https://developers.openai.com/api/docs/guides/fast-mode) for Luna Responses calls, including repairs and full verification. SDK retries are disabled on this path. Fast is billed separately from Standard.
 - `TEMPORAL_DECISION_VERIFIER` enables the [Decisions API](https://developers.openai.com/api/docs/guides/decisions) for a single, independently checked shift on the first attempt. Decisions receives the original expression and a rendering of the executed operations. It uses no Responses tier or reasoning parameter.
 - `TEMPORAL_COMPACT_PLAN_STEPS` enables operation-specific step fields. Both schemas validate the complete plan before execution. The evaluation-only `fastFirstPlan` option tests a first plan without reasoning. The relay leaves it off.
 
+**Rollback.** To restore the original Luna verification path, disable **both** `TEMPORAL_DECISION_VERIFIER` and `TEMPORAL_COMPACT_PLAN_STEPS` by removing them or setting them to `false`. Either setting alone checks standalone numeric offsets such as `in 2 hours` against calendar arithmetic and can reject a conflicting plan before model verification. Either also makes the full verifier give evidence before its verdict, including on complex inputs. Decisions adds a weekday qualifier check to that prompt. `TEMPORAL_FAST_SERVICE_TIER` controls the Responses tier separately.
+
 To qualify for Decisions, one plan must produce a single validated instant in the request zone. Its two operations must resolve an anchor and shift it by one nonzero unit. The executor must independently confirm the instant from an explicit numeric offset or the original Discord timestamp and requested shift. Other plans requiring verification go straight to the full verifier. This keeps a speculative request off the critical path for complex cases.
 
 Decisions checks equivalence and whether any detail changed. Accept only a well-formed pair of answers from the expected model with equivalence at least 0.97 and change probability at most 0.30. An uncertain result, invalid response, provider failure or 1.5-second timeout goes to full low-reasoning verification. Cancelling the parse stops this sequence.
 
-Every dispatched guest request counts against the four-request limit, including a timeout. After an escalation and full rejection, one remaining request cannot cover both a fresh plan and its verifier. Signed-in requests outside the guest pool retain the usual repair attempt and deadline. Repairs always use full verification. Usage totals include reported Decisions input even if the response omits the output count. An unknown receipt leaves metering incomplete because the provider may have processed a timed-out request.
+Every dispatched guest request counts against the four-request limit, including a timeout. The common case uses one plan and one Decisions check. If Decisions escalates and the full verifier rejects the result, only one request remains. A fresh plan and its verifier need two, so the guest gets no automatic repair in that case. Disabling Decisions preserves room for a repair after a full rejection. Signed-in requests outside the guest pool retain the usual repair attempt and deadline. Repairs always use full verification. Usage totals include reported Decisions input even if the response omits the output count. An unknown receipt leaves metering incomplete because the provider may have processed a timed-out request.
 
 In compact mode, Luna writes the operations before selecting result steps and a display format. A clock adjustment uses either a literal or a reference to a clock step. The parser restores unused fields for validation and rejects a final clock without a date. The verifier still sees the original input, calendar facts, operations, alternatives and proposed result. Its request omits unused fields, timing and token counters, and a duplicate copy of the selected result. The internal trace remains complete.
 
