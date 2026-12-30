@@ -60,6 +60,34 @@ const guestResult: TemporalParseResponse = {
   assumptions: [], ambiguity: [], validation: { passed: true, warnings: [], checks: [] },
 };
 
+test('anonymous warmup needs no credentials, runs no model and leaves quotas and usage untouched', async () => {
+  vi.stubEnv('OPENAI_API_KEY', undefined);
+  vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '0');
+  const t = convexTest(schema, modules);
+  await expect(t.action(api.temporal.warm, {})).resolves.toBeNull();
+  await expect(t.withIdentity({ subject: 'warm-test' }).action(api.temporal.warm, {})).resolves.toBeNull();
+  expect(parseTemporalExpression).not.toHaveBeenCalled();
+  await t.run(async ctx => {
+    for (const table of ['guestBudget', 'guestInstalls', 'usage', 'users'] as const) {
+      expect(await ctx.db.query(table).first()).toBeNull();
+    }
+  });
+});
+
+test.each(['true', 'false'])('selects the %s compact setting on the relay without lowering verification effort', async setting => {
+  vi.stubEnv('TEMPORAL_COMPACT_PLAN_STEPS', setting);
+  const t = convexTest(schema, modules);
+  rateLimiter.register(t);
+  vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
+  try {
+    await t.action(api.temporal.parse, guestArgs);
+    const options = vi.mocked(parseTemporalExpression).mock.calls[0][0];
+    expect(options.features?.compactPlanSteps).toBe(setting === 'true');
+    expect(options.features?.fastFirstPlan).toBeFalsy();
+    expect(options.openaiReasoningEffort).toBe('low');
+  } finally { vi.unstubAllEnvs(); }
+});
+
 test('rejects disabled and malformed guest requests ahead of Luna', async () => {
   const t = convexTest(schema, modules);
   rateLimiter.register(t);

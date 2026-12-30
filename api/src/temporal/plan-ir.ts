@@ -194,14 +194,15 @@ export function expandCompactTemporalPlanPlannerOutput(input: unknown): Temporal
       finalStep: plan.finalStep ?? null,
       startStep: plan.startStep ?? null,
       endStep: plan.endStep ?? null,
-      steps: plan.steps.map(expandCompactStep),
+      steps: plan.steps.map(expandPlanStep),
     })),
   });
 }
 
-type CompactStep = z.infer<typeof CompactTemporalPlanStepSchema>;
+type SparseStep = z.infer<typeof CompactTemporalPlanStepSchema>
+  | (Pick<TemporalPlanStep, 'operation'> & Partial<TemporalPlanStep>);
 
-function expandCompactStep(step: CompactStep): TemporalPlanStep {
+export function expandPlanStep(step: SparseStep): TemporalPlanStep {
   return {
     ...expandOperands(step),
     baseStep: step.baseStep ?? null,
@@ -217,9 +218,9 @@ function expandCompactStep(step: CompactStep): TemporalPlanStep {
   };
 }
 
-function expandOperands(step: CompactStep) {
+function expandOperands(step: SparseStep) {
   return {
-    operation: step.op,
+    operation: 'op' in step ? step.op : step.operation,
     query: step.query ?? null,
     text: step.text ?? null,
     options: step.options ?? null,
@@ -230,7 +231,7 @@ function expandOperands(step: CompactStep) {
   };
 }
 
-function expandDelta(delta: CompactStep['delta']) {
+function expandDelta(delta: SparseStep['delta']) {
   return {
     years: delta?.years ?? null,
     months: delta?.months ?? null,

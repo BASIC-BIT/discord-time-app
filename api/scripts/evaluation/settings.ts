@@ -88,6 +88,8 @@ function normalizeFeatureName(value: string): keyof TemporalFeatureFlags {
   if (normalized === 'planir') {
     return 'planIr';
   }
+  if (normalized === 'compactplansteps') return 'compactPlanSteps';
+  if (normalized === 'fastfirstplan') return 'fastFirstPlan';
   if (normalized === 'semanticconsistencygate') {
     return 'semanticConsistencyGate';
   }

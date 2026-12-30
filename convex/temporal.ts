@@ -228,14 +228,38 @@ function shouldReportLimit(result: TemporalParseResponse) {
   return result.status !== 'needs_clarification' && (result.status !== 'resolved' || !result.validation.passed);
 }
 
+function modelTimings(result: TemporalParseResponse | undefined) {
+  // Log durations only. The trace also contains the request and private model output.
+  if (!result?.debug?.trace) return {};
+  const timings = { planningMs: 0, verificationMs: 0, planAttempts: 0 };
+  for (const step of result.debug.trace) {
+    if (step.name === 'plan_ir_planner') {
+      timings.planningMs += step.durationMs ?? 0;
+      timings.planAttempts++;
+    }
+    if (step.name === 'plan_ir_final_validation') timings.verificationMs += step.durationMs ?? 0;
+  }
+  return timings;
+}
+
+// Load this same Node module on overlay open. No model, admission, identity or database access.
+export const warm = action({
+  args: {},
+  returns: v.null(),
+  handler: () => null,
+});
+
 export const parse = action({
   args: parseArgs.fields,
   returns: publicResponse,
   handler: async (ctx, args): Promise<Infer<typeof publicResponse>> => {
+    const handlerStarted = Date.now();
     const identity = await ctx.auth.getUserIdentity();
     const { apiKey, installId, eligibleForGuestFallback } = validateRequest(args, !identity);
+    const admissionStarted = Date.now();
     const { guest, admission } = await admitParse(ctx, !identity, installId, eligibleForGuestFallback);
     const started = Date.now();
+    const compactPlanSteps = process.env.TEMPORAL_COMPACT_PLAN_STEPS === 'true';
     const deadline = AbortSignal.timeout(30_000);
     let result: TemporalParseResponse | undefined;
     const usage = usageTracker();
@@ -254,7 +278,7 @@ export const parse = action({
         requestId: args.requestId, openaiApiKey: apiKey,
         openaiModel: MODEL, openaiReasoningEffort: 'low',
         ...(guest ? { openaiFetch: guestModelFetch(reason => { guard.limit = reason; }) } : {}),
-        features: { planIr: true, deterministicPreflight: false, discordReferenceRouting: true },
+        features: { planIr: true, deterministicPreflight: false, discordReferenceRouting: true, compactPlanSteps },
         signal: deadline,
         deadlineMs: started + 30_000,
         onModelUsage: usage.record,
@@ -273,6 +297,8 @@ export const parse = action({
       if (guest) {
         console.info('Guest smart parse', {
           status, durationMs: Date.now() - started, ...tokens, limit: guard.limit,
+          beforeAdmissionMs: admissionStarted - handlerStarted, admissionMs: started - admissionStarted,
+          compactPlanSteps, ...modelTimings(result),
           monthlyRemaining: admission?.remainingGuestRequests, usageComplete,
         });
       }

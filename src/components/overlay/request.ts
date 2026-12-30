@@ -8,6 +8,7 @@ import { DEVELOPER_SETTINGS } from '../../lib/developerSettings';
 export type ParseRequest = {
   text: string;
   timezone: string;
+  lastEditAt: number;
   isFromClipboard: boolean;
   requestId: string;
   signal: AbortSignal;
@@ -92,14 +93,17 @@ function hostedFailureMessage(failure: TimeParserAPIError, localMessage: string)
 async function requestHostedParse(request: ParseRequest, events: ParseEvents, fallbackError: TimeParserAPIError): Promise<ParseOutcome | undefined> {
   const { text, timezone, referenceInstant, requestId, signal, active } = request;
   const { clearProgressTimers, setParseProgressMessage, setGenerationId, setEndpointWarming, setCanRetryFallback } = events;
-const localMessage = fallbackError.message;
-clearProgressTimers();
-setParseProgressMessage('Preparing smart fallback');
-// Wait for a full second of idle input before starting uncancellable cloud work.
-await new Promise(resolve => window.setTimeout(resolve, 700));
-if (!active()) return;
-setParseProgressMessage('Parsing with smart fallback. This may take a few seconds');
-try {
+  const localMessage = fallbackError.message;
+  clearProgressTimers();
+  // Debounce and local parsing count toward the idle period before uncancellable cloud work.
+  const remainingMs = Math.ceil(request.lastEditAt + 1000 - performance.now());
+  if (remainingMs > 0) {
+    setParseProgressMessage('Preparing smart fallback');
+    await new Promise(resolve => window.setTimeout(resolve, remainingMs));
+  }
+  if (!active()) return;
+  setParseProgressMessage('Parsing with smart fallback. This may take a few seconds');
+  try {
     const result = await parseHostedTime(text, timezone, referenceInstant, requestId, signal);
     if (!active()) return;
     if (!result) return failedRequest(fallbackError, events, false);
@@ -108,12 +112,12 @@ try {
     events.setWarmingText(null);
     return { result, apiError: null, canRetryClipboardWithCloud: false };
   } catch (hostedError) {
-  if (hostedError instanceof Error && hostedError.name === 'AbortError') throw hostedError;
-  const failure = hostedError instanceof TimeParserAPIError ? hostedError : new TimeParserAPIError('Smart fallback is unavailable. Try again shortly.', 503);
-  const message = hostedFailureMessage(failure, localMessage);
+    if (hostedError instanceof Error && hostedError.name === 'AbortError') throw hostedError;
+    const failure = hostedError instanceof TimeParserAPIError ? hostedError : new TimeParserAPIError('Smart fallback is unavailable. Try again shortly.', 503);
+    const message = hostedFailureMessage(failure, localMessage);
     const error = new TimeParserAPIError(message, failure.status, failure.code, failure.alternatives, failure.generationId,
       failure.endpointWarming, failure.llmFallbackAttempted, failure.ambiguousTimeZone, failure.offerSignIn);
-  setCanRetryFallback(failure.code !== 'parse_timeout' && (failure.code === 'rate_limited' || (failure.status ?? 0) >= 500));
+    setCanRetryFallback(failure.code !== 'parse_timeout' && (failure.code === 'rate_limited' || (failure.status ?? 0) >= 500));
     return failedRequest(error, events, false);
   }
 }

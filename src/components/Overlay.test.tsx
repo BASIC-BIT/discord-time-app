@@ -6,13 +6,17 @@ import { Overlay } from './Overlay';
 import { TimeParserAPIError } from '../lib/api-client';
 import { invoke } from '@tauri-apps/api/core';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
-const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), authStatus: vi.fn(), endpointStatus: vi.fn(), eligible: true, developer: true }));
+const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), prewarm: vi.fn(), authStatus: vi.fn(), endpointStatus: vi.fn(), eligible: true, developer: true }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => ({ auto_load_clipboard: false })) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'test', setFocus: vi.fn() }), LogicalSize: class {}, PhysicalPosition: class {}, currentMonitor: vi.fn() }));
 vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ readText: vi.fn(), writeText: vi.fn() }));
 vi.mock('@tauri-apps/plugin-notification', () => ({ sendNotification: vi.fn() }));
 vi.mock('../lib/stats', () => ({ initStats: vi.fn(), getFormatStats: vi.fn(async () => []), getMostUsedFormatIndex: () => 0, incrementFormatUsage: vi.fn() }));
-vi.mock('../lib/hosted-parser', () => ({ canUseHostedFallback: (error: unknown) => fake.eligible && !(error && typeof error === 'object' && 'code' in error && error.code === 'needs_clarification'), parseHostedTime: fake.hosted }));
+vi.mock('../lib/hosted-parser', () => ({
+  canUseHostedFallback: (error: unknown) => fake.eligible && !(error && typeof error === 'object' && 'code' in error && error.code === 'needs_clarification'),
+  parseHostedTime: fake.hosted,
+  prewarmHostedParser: fake.prewarm,
+}));
 vi.mock('../lib/hosted-auth', () => ({ getHostedAuthStatus: fake.authStatus, hostedConfigured: true }));
 vi.mock('../lib/developerSettings', () => ({ get DEVELOPER_SETTINGS() { return fake.developer; } }));
 vi.mock('./HostedAccount', () => ({ HostedAccount: () => <section aria-label="Account">Browser approval</section> }));
@@ -34,8 +38,8 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); });
 
-async function renderOverlay() {
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
+async function renderOverlay(openToken = 0) {
+  await act(async () => root.render(<Overlay openToken={openToken} onClose={() => {}} />));
   const input = container.querySelector('textarea')!;
   const type = (text: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text);
@@ -43,6 +47,38 @@ async function renderOverlay() {
   });
   return { input, type };
 }
+
+it('warms the relay only on a real open with cloud parsing enabled, without awaiting it', async () => {
+  fake.prewarm.mockReturnValue(new Promise(() => {}));
+  await renderOverlay();
+  expect(fake.prewarm).not.toHaveBeenCalled();
+  vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: true, use_llm_parsing: true });
+  vi.mocked(readText).mockResolvedValue('Synthetic clipboard prose');
+  await renderOverlay(1);
+  expect(fake.prewarm.mock.calls).toEqual([[]]);
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(fake.parse).toHaveBeenCalledOnce();
+  expect(fake.hosted).not.toHaveBeenCalled();
+  vi.mocked(invoke).mockResolvedValue({ use_llm_parsing: false });
+  await renderOverlay(2);
+  vi.mocked(invoke).mockRejectedValue(new Error('settings unavailable'));
+  await renderOverlay(3);
+  expect(fake.prewarm).toHaveBeenCalledOnce();
+});
+
+it.each([0, 450, 700, 1400])('counts a %i ms local attempt toward the full second of idle input', async localMs => {
+  fake.parse.mockImplementationOnce(() => new Promise((_, reject) => {
+    if (localMs === 0) reject(new Error('warming'));
+    else setTimeout(() => reject(new Error('rejected')), localMs);
+  }));
+  fake.hosted.mockImplementation(() => new Promise(() => {}));
+  const { type } = await renderOverlay();
+  await type('easter');
+  await act(async () => vi.advanceTimersByTimeAsync(Math.max(1000, 300 + localMs) - 1));
+  expect(fake.hosted).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(fake.hosted).toHaveBeenCalledOnce();
+});
 
 it('shows fallback progress through a slow request and removes warmup messaging after success', async () => {
   let complete!: (value: unknown) => void;

@@ -1,7 +1,7 @@
 import { SystemMessage, HumanMessage, AIMessage } from '@langchain/core/messages';
-import * as z from 'zod';
 import { collectTemporalAgentContext } from '../deterministic';
-import { TemporalPlanSchema, TemporalPlanPlannerSchema, type TemporalPlanPlannerOutput, type TemporalPlan } from '../plan-ir';
+import { expandPlanStep, TemporalPlanPlannerSchema, type TemporalPlanPlannerOutput, type TemporalPlan } from '../plan-ir';
+import { createPlanModels, validatePlanOffset } from './openai-plan';
 import type { TemporalParseRequest, TemporalParseResponse, TemporalAgentTraceStep, TemporalMethod } from '../types';
 import { contentChars } from './agent';
 import { planIrSystemPrompt } from './agent-prompts';
@@ -23,7 +23,6 @@ import {
 import {
   attachModelUsageDebug,
   createLangfuseHandler,
-  createChatModel,
   getLangfuseTraceId,
   modelUsageFromUnknown,
   summarizeValue,
@@ -41,16 +40,6 @@ import {
 } from './plan-results';
 import { responseFromEnrichedCandidate } from './response';
 import { applySemanticConsistencyGateIfConfigured } from './semantic-consistency';
-
-const OpenAiTemporalPlanSchema = TemporalPlanSchema.extend({
-  kind: z.enum(['instant', 'time_range']).nullable(),
-  presentationFormat: TemporalPlanSchema.shape.presentationFormat.unwrap(),
-  startStep: z.number().int().min(0).nullable(),
-  endStep: z.number().int().min(0).nullable(),
-});
-const OpenAiTemporalPlanPlannerSchema = TemporalPlanPlannerSchema.extend({
-  plans: z.array(OpenAiTemporalPlanSchema).max(10),
-});
 
 export async function runPlanIrPath(
   request: TemporalParseRequest,
@@ -151,9 +140,10 @@ async function runPlanIrAttempt(
   const agentContext = collectTemporalAgentContext(request);
   const langfuseHandler = await createLangfuseHandler(options, request);
   const callbacks = langfuseHandler === null ? undefined : [langfuseHandler];
-  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options.onModelUsage, options.openaiFetch);
-  const planner = model.withStructuredOutput(OpenAiTemporalPlanPlannerSchema, { includeRaw: true });
-  const system = planIrSystemPrompt(request, agentContext);
+  const { planner, verifier, compactSteps, traceOptions } = createPlanModels(
+    options, options.openaiApiKey, modelName, reasoningEffort, repairFeedback !== undefined,
+  );
+  const system = planIrSystemPrompt(request, agentContext, compactSteps);
   const human = JSON.stringify({ text: request.text, calendarContext: request.calendarContext });
   let modelCalls = 1;
   let inputTokens = 0;
@@ -196,6 +186,7 @@ async function runPlanIrAttempt(
     plans: structuredPlanResult.plans.map((plan) => ({
       ...plan,
       kind: plan.kind ?? undefined,
+      steps: plan.steps.map(expandPlanStep),
     })),
   });
   const rawMessage = raw as AIMessage;
@@ -210,6 +201,7 @@ async function runPlanIrAttempt(
     durationMs: elapsedMs(llmStartedAt),
     input: {
       messageCount: plannerMessages.length,
+      ...traceOptions,
       systemPromptChars: system.length,
       totalMessageChars: plannerMessages.reduce((total, message) => total + contentChars(message.content), 0),
     },
@@ -257,9 +249,15 @@ async function runPlanIrAttempt(
   return validatePlannedCandidate();
 
   async function validatePlannedCandidate(): Promise<TemporalParseResponse> {
+    const conflict = compactSteps && validatePlanOffset(request, selected.enriched.candidate, trace);
+    if (conflict) {
+      const response = responseFromFailedPlanIr(conflict, trace, count, toolPasses, 1, getLangfuseTraceId(langfuseHandler));
+      attachPlanDebug(response);
+      return response;
+    }
     const finalValidationStartedAt = nowMs();
     const finalValidation = await validateFinalAnswer(
-      model,
+      verifier,
       request,
       selected.enriched,
       selected.plan.rationale,

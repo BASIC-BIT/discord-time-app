@@ -5,6 +5,25 @@ import { ConvexError } from 'convex/values';
 import { TimeParserAPIError, type ParseResponse } from './api-client';
 import { isGuestInstallId } from '../../shared/guest-install-id';
 
+const WARMUP_INTERVAL_MS = 30_000;
+let lastWarmup = -Infinity;
+
+// Share the cooldown across overlay remounts. A slow or older relay must never block parsing.
+export async function prewarmHostedParser(): Promise<void> {
+  const now = performance.now();
+  if (!hostedConfigured || now - lastWarmup < WARMUP_INTERVAL_MS) return;
+  lastWarmup = now;
+  try {
+    const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL, {
+      logger: false,
+      fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }),
+    });
+    await client.action(api.temporal.warm, {});
+  } catch {
+    // Best effort. The actual fallback still checks availability, sign-in and quotas.
+  }
+}
+
 function getGuestInstallId(): string | undefined {
   try {
     const key = 'hammeroverlay-guest-install-id';

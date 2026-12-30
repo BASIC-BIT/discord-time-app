@@ -165,6 +165,8 @@ export interface TemporalFeatureFlags {
   deterministicPreflight?: boolean;
   ordinalWeekdayGrammar?: boolean;
   planIr?: boolean;
+  compactPlanSteps?: boolean;
+  fastFirstPlan?: boolean;
   semanticConsistencyGate?: boolean;
   discordReferenceRouting?: boolean;
   discordReferenceShadow?: boolean;

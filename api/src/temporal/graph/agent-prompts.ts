@@ -1,5 +1,6 @@
 import { classifyDiscordTimestampInput } from '@hammer-overlay/discord-timestamp-routing';
 import { TEMPORAL_PLAN_MAX_PLANS } from '../plan-ir';
+import { resolveTimeZone } from '../timezones';
 import type { TemporalParseRequest, TemporalAgentContext } from '../types';
 
 export const EXECUTOR_PRODUCT_CONVENTIONS = [
@@ -69,11 +70,16 @@ export function userPrompt(request: TemporalParseRequest): string {
   return `Resolve this time expression into one timestamp: ${request.text}`;
 }
 
-export function planIrSystemPrompt(request: TemporalParseRequest, agentContext: TemporalAgentContext): string {
+export function planIrSystemPrompt(request: TemporalParseRequest, agentContext: TemporalAgentContext, compactSteps = false): string {
+  const zone = compactSteps ? resolveTimeZone(request) : undefined;
+  const resolvedZone = zone?.status === 'resolved' ? zone.candidates[0] : undefined;
+  const stepFields = compactSteps
+    ? 'Include only the fields in the schema for the selected operation. Set unused fields in that variant to null.'
+    : 'Every plan step must include every schema field. Set fields that do not apply to null.';
   return `You convert fuzzy temporal text into small executable plans for a deterministic calendar executor.
 
 Return only structured output matching the schema. Do not answer with prose.
-Every plan step must include every schema field. Set fields that do not apply to null. For delta, set unused units to null.
+${stepFields} For delta, set unused units to null.
 
 Product calendar convention: ${EXECUTOR_PRODUCT_CONVENTIONS}
 For a supported boundary request, preserve its normalized wording in resolve_calendar_query so the executor applies this convention; do not replace it with a guessed absolute date.
@@ -101,7 +107,7 @@ Planning rules:
 - For nested semantic offsets outside the explicit month-boundary and boundary-snapping grammars, decompose the phrase into an anchor and shift_datetime operations. Normalize only the anchor words, then express each outer offset separately; do not pass an opaque nested offset sentence to resolve_calendar_query.
 - Set presentationFormat to null for ordinary non-Discord expressions without an explicit presentation request, so the application applies its existing default format. Choose a non-null format when transforming a Discord reference or when the user explicitly requests a display style.
 - A relative duration followed by "on the hour" has both operations: shift by that duration, then round up to the next whole-hour boundary if smaller units remain. Do not ask the user to choose between the explicitly requested duration and boundary. Without a boundary qualifier, preserve smaller units.
-- Product calendar conventions: date-only requests and whole-calendar-unit offsets (days/weeks/months/years without a supplied clock) use local noon. Resolve a date anchor such as today for those offsets; use now as an instant anchor for hour/minute offsets that must preserve the current clock.
+- Product calendar conventions: date-only requests and whole-calendar-unit offsets (days/weeks/months/years without a supplied clock) use local noon. Resolve a date anchor such as today for those offsets; use now as an instant anchor for hour/minute offsets that must preserve the current clock.${compactSteps ? ' Even for "from now" and "ago", use today for calendar units. An explicit timestamp anchor keeps its own clock.' : ''}
 - Product shorthand vocabulary: tom, tmw, and tmrw mean tomorrow. An ordinary weekday abbreviation with a clear clock, such as tu with an explicit AM/PM time, uses the upcoming weekday. When a short date abbreviation is paired with conflicting clock meridiem letters, that combined shorthand is ambiguous even if the abbreviation alone usually names a weekday. Retain the full cross-product of the relative-day expansion (tomorrow), the current/upcoming weekday, and the following-week weekday, each paired with AM and PM. Do not prune a plausible date or meridiem by confidence or proximity. This can require six independent alternatives, which the schema supports. For non-reference clock ambiguity, keep separate explicit-clock plans as required above, rather than using the compact Discord-reference options contract. Populate every operation-required field in every alternative; one malformed alternative invalidates the complete clarification.
 - When independently labelled event times are given, return clarification with a candidate for each event unless the text explicitly asks for one event or a continuous start/end range. Do not rank distinct event times and finalize just one.
 - Discord presentation meanings: d=numeric date, D=long date, t=short time, T=time with seconds, f=short date and time, F=full date including weekday and time, R=relative time. A source F reference already includes weekday, date, and clock context: preserve F through shifts and clock replacement unless the user explicitly requests a different display style. choose f when a time-only source acquires a date through calendar composition.
@@ -140,7 +146,7 @@ Calendar context:
 ${JSON.stringify(request.calendarContext)}
 
 Factual context:
-${JSON.stringify(agentContext)}
+${JSON.stringify({ ...agentContext, resolvedZone })}
 
 Discord timestamp reference routing:
 ${JSON.stringify(classifyDiscordTimestampInput(request.text))}

@@ -13,6 +13,7 @@ import {
 } from '../../lib/api-client';
 import { loadClipboardText } from '../../lib/clipboard';
 import { formatDiscordRange, formats } from '../../lib/formats';
+import { prewarmHostedParser } from '../../lib/hosted-parser';
 import { seedManualDraft, type ManualDraft, type InstantChoice } from '../../lib/manualDateTime';
 import { getUserTimezone } from '../../lib/prompt';
 import { initStats, getFormatStats, getMostUsedFormatIndex, incrementFormatUsage } from '../../lib/stats';
@@ -81,6 +82,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const debounceTimeoutRef = useRef<number | null>(null);
+  const lastEditAt = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const verificationAbortControllerRef = useRef<AbortController | null>(null);
   const copiedEpochRef = useRef<number | null>(null);
@@ -135,7 +137,12 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
     let disposed = false;
     setUseLlmParsing(false);
     const settingsPromise = invoke<AppSettings>('get_settings').then(settings => {
-      if (!disposed) setUseLlmParsing(settings.use_llm_parsing !== false);
+      if (!disposed) {
+        const enabled = settings.use_llm_parsing !== false;
+        setUseLlmParsing(enabled);
+        // Token zero is the initial hidden webview, before the first show-overlay-view event.
+        if (openToken > 0 && enabled) void prewarmHostedParser();
+      }
       return settings;
     }, settingsError => {
       console.log('Settings unavailable; cloud fallback and clipboard preload disabled:', settingsError);
@@ -163,6 +170,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
         const clipboardText = await loadClipboardText(autoLoadClipboard, readText);
 
         if (!active()) return;
+        lastEditAt.current = performance.now();
         setInputText(clipboardText);
         setIsClipboardText(Boolean(clipboardText));
         setParseRequest(value => value + 1);
@@ -378,6 +386,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
       // Prefer the supervised parser when available; local chrono is an offline fallback.
       const request = {
         text, timezone, isFromClipboard, active,
+        lastEditAt: lastEditAt.current,
         signal: abortController.signal,
         requestId: crypto.randomUUID(),
         referenceInstant: new Date().toISOString(),
@@ -611,6 +620,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
   };
 
   const handleInputChange = (newValue: string) => {
+    lastEditAt.current = performance.now();
     invalidateWork();
     ownershipRef.current = 'text';
     setManual(false);
