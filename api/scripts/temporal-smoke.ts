@@ -42,6 +42,7 @@ import {
 import { checkReferenceFallback, checkCalendarTransitions } from './smoke/reference-fallback';
 import {
   checkRequiredOperands,
+  checkSignedReferenceShifts,
   checkShiftValidation,
   checkRangeArithmetic,
   checkRangeOwnership,
@@ -70,6 +71,7 @@ async function main() {
   await checkRangeChoices();
   await checkClockChoiceGrounding();
   await checkRequiredOperands();
+  await checkSignedReferenceShifts();
   await checkShiftValidation();
   await checkRangeArithmetic();
   await checkRangeOwnership();

@@ -1,4 +1,4 @@
-import { classifyDiscordTimestampInput } from '@hammer-overlay/discord-timestamp-routing';
+import { classifyDiscordTimestampInput, DISCORD_TIMESTAMP_MAX_EPOCH_SECONDS } from '@hammer-overlay/discord-timestamp-routing';
 import { Temporal, Intl as TemporalIntl } from '@js-temporal/polyfill';
 import { parseBoundarySnap } from './deterministic/boundary';
 import { WEEKDAY_AFTER_NEXT_PATTERN, parseOrdinalWeekdayOfMonth, parseDayAfterTomorrow, parseMonthBoundary } from './deterministic/calendar';
@@ -281,7 +281,6 @@ export async function validateCandidate(input: ValidateCandidateInput): Promise<
   const requestedHoliday = resolveHolidayFromText(input.originalText, input.calendarContext);
   const requestedTime = extractTimeOfDay(input.originalText);
   const timeZoneValidation = timeZoneValidationForCandidate(input.originalText, input.candidate);
-  const referenceRouting = classifyDiscordTimestampInput(input.originalText);
   warnings.push(...timeZoneValidation.warnings);
   errors.push(...timeZoneValidation.errors);
   ambiguity.push(...timeZoneValidation.ambiguity);
@@ -300,22 +299,10 @@ export async function validateCandidate(input: ValidateCandidateInput): Promise<
   }
 
   validateRequestedClock(input, requestedTime, errors);
+  validateDiscordReference(input, errors);
 
   if (input.candidate.precision === 'date') {
     warnings.push('Date-only input is represented at noon in the selected timezone for Discord timestamp compatibility.');
-  }
-
-  if (
-    referenceRouting.meaningfulResidue
-    && referenceRouting.route === 'model'
-    && input.explicitClockTransformExecuted !== true
-    && referenceRouting.references.some((reference) => reference.epochSeconds === candidateToEpoch(input.candidate))
-  ) {
-    errors.push('Candidate equals the bare Discord timestamp anchor even though meaningful surrounding language was not consumed.');
-  }
-
-  if (referenceRouting.route === 'clarify' || referenceRouting.route === 'reject') {
-    errors.push(`Discord timestamp reference routing requires ${referenceRouting.route}: ${referenceRouting.reason}.`);
   }
 
   return {
@@ -325,6 +312,21 @@ export async function validateCandidate(input: ValidateCandidateInput): Promise<
     ambiguity,
     suggestedFormatIndex: suggestedFormatIndex(input.originalText, input.candidate.precision),
   };
+}
+
+function validateDiscordReference(input: ValidateCandidateInput, errors: string[]): void {
+  const routing = classifyDiscordTimestampInput(input.originalText);
+  if (routing.route === 'clarify' || routing.route === 'reject') {
+    errors.push(`Discord timestamp reference routing requires ${routing.route}: ${routing.reason}.`);
+  }
+  if (routing.route !== 'model' || !routing.meaningfulResidue) return;
+  const epoch = candidateToEpoch(input.candidate);
+  if (epoch < 0 || epoch > DISCORD_TIMESTAMP_MAX_EPOCH_SECONDS) {
+    errors.push('The transformed Discord timestamp is outside the supported range.');
+  }
+  if (input.explicitClockTransformExecuted !== true && routing.references.some(reference => reference.epochSeconds === epoch)) {
+    errors.push('Candidate equals the bare Discord timestamp anchor even though meaningful surrounding language was not consumed.');
+  }
 }
 
 function validateRequestedClock(

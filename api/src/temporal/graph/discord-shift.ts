@@ -71,7 +71,7 @@ export function requestedDiscordRangeEndpointShifts(text: string): Map<'start' |
     const target = match[2]!.toLowerCase() as 'start' | 'end';
     const direction = endpointShiftDirection(verb, target, match[5]);
     if (direction === undefined || result.has(target)) return new Map();
-    const delta = Object.fromEntries(DISCORD_SHIFT_DELTA_KEYS.map((key) => [key, 0])) as Record<DiscordShiftDeltaKey, number>;
+    const delta = emptyDiscordShift();
     delta[discordShiftDeltaKey(match[4]!)] = direction * discordShiftAmount(match[3]!);
     result.set(target, delta);
   }
@@ -82,7 +82,7 @@ export function requestedDiscordRangeEndpointShifts(text: string): Map<'start' |
   for (const match of text.matchAll(addPattern)) {
     const target = match[3]!.toLowerCase() as 'start' | 'end';
     if (result.has(target)) return new Map();
-    const delta = Object.fromEntries(DISCORD_SHIFT_DELTA_KEYS.map((key) => [key, 0])) as Record<DiscordShiftDeltaKey, number>;
+    const delta = emptyDiscordShift();
     delta[discordShiftDeltaKey(match[2]!)] = discordShiftAmount(match[1]!);
     result.set(target, delta);
   }
@@ -106,6 +106,34 @@ export function expectedDiscordReferenceShift(
   originalText: string,
   references: string[],
 ): Record<DiscordShiftDeltaKey, number> | undefined {
+  const text = originalText.trim();
+  const anchor = references[0];
+  const suffix = references.length === 1 && anchor && text.startsWith(anchor)
+    ? text.slice(anchor.length).trim()
+    : '';
+  // Check the model's delta only when the entire operand is a signed duration.
+  // A dash can also introduce a range, so leave other forms to the existing checks.
+  const signed = /^([+-])\s*([1-9]\d{0,2})\s+(minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)$/iu.exec(suffix);
+  if (signed) {
+    const delta = emptyDiscordShift();
+    delta[discordShiftDeltaKey(signed[3]!)] = (signed[1] === '-' ? -1 : 1) * Number(signed[2]);
+    return delta;
+  }
+
+  const delta = expectedWordedReferenceShift(originalText, references);
+  // A leading plus cannot be discarded as punctuation in "+ 1 hour earlier".
+  if (suffix.startsWith('+') && delta && DISCORD_SHIFT_DELTA_KEYS.some(key => delta[key] < 0)) return undefined;
+  return delta;
+}
+
+function emptyDiscordShift(): Record<DiscordShiftDeltaKey, number> {
+  return { years: 0, months: 0, weeks: 0, days: 0, hours: 0, minutes: 0 };
+}
+
+function expectedWordedReferenceShift(
+  originalText: string,
+  references: string[],
+): Record<DiscordShiftDeltaKey, number> | undefined {
   let residue = originalText.toLowerCase();
   for (const reference of references) {
     residue = residue.replace(reference.toLowerCase(), ' ');
@@ -116,7 +144,7 @@ export function expectedDiscordReferenceShift(
   ) {
     return undefined;
   }
-  const result = Object.fromEntries(DISCORD_SHIFT_DELTA_KEYS.map((key) => [key, 0])) as Record<DiscordShiftDeltaKey, number>;
+  const result = emptyDiscordShift();
   const shiftAmountSource = String.raw`(?:a|an|${DISCORD_TIMESTAMP_AMOUNT_SOURCE})`;
   const amountUnitMatches = [...residue.matchAll(new RegExp(String.raw`\b(${shiftAmountSource})\s+(minutes?|mins?|hours?|hrs?|days?|weeks?|months?|years?)\b`, 'giu'))];
   const { consumedRanges, matchedShiftKeys, matchedAmountUnitCount } = collectReferenceShifts(residue, result, shiftAmountSource);
