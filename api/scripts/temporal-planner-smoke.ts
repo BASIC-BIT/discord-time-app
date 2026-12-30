@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import Holidays from 'date-holidays';
 import { parseTemporalExpression } from '../src/temporal';
 import { candidateFromProposal, parseCalendarContext } from '../src/temporal/deterministic';
+import { holidayCountryFromContext } from '../src/temporal/deterministic/holidays';
 import { validatePlanOffset } from '../src/temporal/graph/openai-plan';
 import { TemporalPlanStepSchema } from '../src/temporal/plan-ir';
 import type { TemporalAgentTraceStep } from '../src/temporal/types';
@@ -12,6 +14,23 @@ const input = {
   features: { planIr: true, deterministicPreflight: false, discordReferenceRouting: true },
   langfuse: { enabled: false },
 };
+
+test('holiday country lookup agrees with the library across all supported timezones', () => {
+  const expected = new Map<string, string | null>();
+  for (const country of Object.keys(new Holidays().getCountries('en'))) {
+    for (const zone of new Set(new Holidays(country).getTimezones())) {
+      expected.set(zone, expected.has(zone) ? null : country);
+    }
+  }
+  const context = { referenceInstant: input.referenceInstant, timeZone: input.timeZone };
+  for (const [timeZone, country] of expected) {
+    assert.equal(holidayCountryFromContext({ ...context, timeZone }), country, timeZone);
+  }
+  assert.equal(holidayCountryFromContext(context), 'US');
+  assert.equal(holidayCountryFromContext({ ...context, country: 'gb' }), 'GB');
+  assert.equal(holidayCountryFromContext({ ...context, locale: 'en-GB' }), 'US');
+  assert.equal(holidayCountryFromContext({ ...context, timeZone: '+02:00' }), null);
+});
 
 function providerReply(value: unknown) {
   return Response.json({

@@ -1,5 +1,7 @@
+/// <reference path="./date-holidays-data.d.ts" />
 import { Temporal } from '@js-temporal/polyfill';
 import Holidays, { type HolidaysTypes } from 'date-holidays';
+import { data as holidayData } from 'date-holidays/data';
 import type { CalendarContext, Candidate, TemporalHolidayHint } from '../types';
 import { requireZonedDateTimeFromPlain, createCandidate, referenceZdt, zonedDateTimeFromPlain, isWeekday } from './candidates';
 import { extractTimeOfDay, TWELVE_HOUR_TIME_PATTERN, TWENTY_FOUR_HOUR_TIME_PATTERN } from './clocks';
@@ -165,7 +167,7 @@ function normalizeHolidayText(text: string): string {
     .replace(/\s+/g, ' ');
 }
 
-function holidayCountryFromContext(calendarContext: CalendarContext): string | null {
+export function holidayCountryFromContext(calendarContext: CalendarContext): string | null {
   const explicitCountry = normalizeCountryCode(calendarContext.country);
   if (explicitCountry !== null && supportedHolidayCountries().has(explicitCountry)) {
     return explicitCountry;
@@ -192,12 +194,9 @@ function countryFromTimeZone(timeZone: string): string | null {
 }
 
 function countryHasTimeZone(country: string, timeZone: string): boolean {
-  try {
-    const zones = new Holidays(country).getTimezones();
-    return candidateHolidayTimeZones(timeZone).some((candidate) => zones.includes(candidate));
-  } catch {
-    return false;
-  }
+  // Read the same zone lists as getTimezones() without constructing every country's holiday rules.
+  const zones = holidayData.holidays[country]?.zones;
+  return zones !== undefined && candidateHolidayTimeZones(timeZone).some((candidate) => zones.includes(candidate));
 }
 
 function candidateHolidayTimeZones(timeZone: string): string[] {
