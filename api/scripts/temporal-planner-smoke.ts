@@ -106,6 +106,7 @@ test('the shorter Luna plan preserves all operations, independent verification a
     const evidence = JSON.parse(payload);
     assert.equal(evidence.originalText, input.text);
     assert.equal(evidence.candidate.isoInstant, '2027-01-01T10:00:00Z');
+    assert.equal(evidence.facts.localClockComparedToReferenceIgnoringDate, 'later');
     assert.ok(evidence.deterministicValidation.passed);
     assert.match(payload, /"hours":1/);
     assert.match(payload, /"baseStep":0/);
@@ -120,6 +121,32 @@ test('the shorter Luna plan preserves all operations, independent verification a
   assert.equal(result.debug?.outputTokens, 20);
   assert.equal(result.debug?.featureFlags?.compactPlanSteps, true);
   assert.equal(result.debug?.featureFlags?.fastFirstPlan, true);
+});
+
+test('a next-day clock can precede the reference clock even though the instant is later', async () => {
+  const verifierInputs: string[] = [];
+  const result = await parseTemporalExpression({
+    ...input, text: '19', timeZone: 'America/New_York', referenceInstant: '2026-05-25T01:00:00Z',
+    features: { ...input.features, compactPlanSteps: true },
+    openaiFetch: async (_, init) => {
+      const request = JSON.parse(String(init?.body));
+      if (request.text.format.schema.properties.accepted) {
+        verifierInputs.push(request.input.at(-1).content);
+        return providerReply({ accepted: true, confidence: 1, reason: 'Next occurrence', missingOrContradictedSignals: [] });
+      }
+      return providerReply({ ...plan, plans: [{
+        ...plan.plans[0], label: 'Next 19:00', rationale: 'Next occurrence', finalStep: 0, presentationFormat: null,
+        steps: [{ operation: 'resolve_calendar_query', query: '19', ...common }],
+      }] });
+    },
+  });
+  assert.equal(result.epoch, 1779750000);
+  assert.equal(verifierInputs.length, 1);
+  const { facts } = JSON.parse(verifierInputs[0]!);
+  assert.equal(facts.calendarDayOffsetFromReference, 1);
+  assert.equal(facts.referenceLocalTime, '21:00:00');
+  assert.equal(facts.localTime, '19:00:00');
+  assert.equal(facts.localClockComparedToReferenceIgnoringDate, 'earlier');
 });
 
 test('the verifier can still veto a compact plan without offering a correction', async () => {

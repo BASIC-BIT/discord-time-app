@@ -143,6 +143,9 @@ export async function validateFinalAnswer(
     .toZonedDateTimeISO(finalized.candidate.timeZone);
   const referenceDate = referenceLocal.toPlainDate();
   const candidateDate = candidateLocal.toPlainDate();
+  const referenceClock = referenceLocal.toPlainTime();
+  const localClock = candidateLocal.toPlainTime();
+  const clockOrder = Temporal.PlainTime.compare(localClock, referenceClock);
   const calendarDayOffsetFromReference = referenceDate.until(candidateDate, { largestUnit: 'day' }).days;
   const validator = model.withStructuredOutput(compactSteps ? EvidenceFirstSchema : FinalValidationSchema, { includeRaw: true });
   // The selected candidate and its facts already appear at the top level. Keep the
@@ -180,7 +183,13 @@ Validation rules:
       originalText: request.text,
       calendarContext: request.calendarContext,
       candidate: finalized.candidate,
-      facts: { ...finalized.facts, referenceLocalDate: referenceDate.toString(), referenceLocalTime: referenceLocal.toPlainTime().toString(), localTime: candidateLocal.toPlainTime().toString(), utcOffset: candidateLocal.offset, calendarDayOffsetFromReference },
+      facts: {
+        ...finalized.facts, referenceLocalDate: referenceDate.toString(), referenceLocalTime: referenceClock.toString(),
+        localTime: localClock.toString(), utcOffset: candidateLocal.offset, calendarDayOffsetFromReference,
+        localClockComparedToReferenceIgnoringDate: compactSteps
+          ? (clockOrder < 0 ? 'earlier' : clockOrder > 0 ? 'later' : 'same')
+          : undefined,
+      },
       deterministicValidation: finalized.validation,
       agentRationale: rationale,
       agentTrace,
