@@ -135,7 +135,7 @@ export async function validateFinalAnswer(
   callbacks: BaseCallbackHandler[] | undefined,
   signal?: AbortSignal,
   onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void,
-  evidenceFirst = false,
+  compactSteps = false,
 ): Promise<TemporalFinalValidation> {
   const referenceLocal = Temporal.Instant.from(request.calendarContext.referenceInstant)
     .toZonedDateTimeISO(finalized.candidate.timeZone);
@@ -144,11 +144,14 @@ export async function validateFinalAnswer(
   const referenceDate = referenceLocal.toPlainDate();
   const candidateDate = candidateLocal.toPlainDate();
   const calendarDayOffsetFromReference = referenceDate.until(candidateDate, { largestUnit: 'day' }).days;
-  const validator = model.withStructuredOutput(evidenceFirst ? EvidenceFirstSchema : FinalValidationSchema, { includeRaw: true });
-  const verdictRule = evidenceFirst
+  const validator = model.withStructuredOutput(compactSteps ? EvidenceFirstSchema : FinalValidationSchema, { includeRaw: true });
+  // The selected candidate and its facts already appear at the top level. Keep the
+  // operations and alternatives in the verifier input, and the full trace in debug.
+  const agentTrace = compactSteps ? trace.filter(step => step.name !== 'plan_ir_select_candidate') : trace;
+  const verdictRule = compactSteps
     ? `
 - A Discord timestamp can supply an anchor for a requested edit. A new clock on the referenced day replaces the old clock. Check the date, timezone, requested shifts and new clock. Reject unrequested changes or unresolved clock ambiguity.
-- Summarize the comparison in one short sentence. List any specific missing or conflicting signals. The final verdict must agree with that evidence.`
+- Summarize the comparison in one short sentence. For nested offsets, show the anchor plus signed offsets and their total. List any specific missing or conflicting signals. The final verdict must agree with that evidence.`
     : '';
   const { parsed: result, raw } = await validator.invoke([
     new SystemMessage(`You are an independent final validation pass for a temporal parser.
@@ -180,8 +183,12 @@ Validation rules:
       facts: { ...finalized.facts, referenceLocalDate: referenceDate.toString(), referenceLocalTime: referenceLocal.toPlainTime().toString(), localTime: candidateLocal.toPlainTime().toString(), utcOffset: candidateLocal.offset, calendarDayOffsetFromReference },
       deterministicValidation: finalized.validation,
       agentRationale: rationale,
-      agentTrace: trace,
-    }, (key, value) => key === 'presentationFormat' ? undefined : value)),
+      agentTrace,
+    }, (key, value) => {
+      if (key === 'presentationFormat') return undefined;
+      if (compactSteps && (value === null || key === 'usage' || key === 'durationMs')) return undefined;
+      return value;
+    })),
   ], {
     ...(callbacks === undefined ? {} : { callbacks }),
     ...(signal === undefined ? {} : { signal }),

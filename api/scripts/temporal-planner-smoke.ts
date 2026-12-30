@@ -58,7 +58,7 @@ const plan = {
 function checkPlannerSchema(payload: string) {
   const schema = JSON.parse(payload).text.format.schema;
   const fields = schema.properties.plans.items.properties;
-  assert.deepEqual(Object.keys(fields).slice(-4), ['steps', 'finalStep', 'startStep', 'endStep']);
+  assert.deepEqual(Object.keys(fields).slice(-5), ['steps', 'finalStep', 'startStep', 'endStep', 'presentationFormat']);
   const variants = fields.steps.items.anyOf;
   assert.ok(Array.isArray(variants));
   const operations = new Set<string>();
@@ -79,6 +79,7 @@ test('the shorter Luna plan preserves all operations, independent verification a
   const efforts: string[] = [];
   const phases: string[] = [];
   const plannerPayloads: string[] = [];
+  const verifierInputs: string[] = [];
   const result = await parseTemporalExpression({
     ...input, features: { ...input.features, compactPlanSteps: true, fastFirstPlan: true },
     openaiFetch: async (_, init) => {
@@ -88,6 +89,7 @@ test('the shorter Luna plan preserves all operations, independent verification a
       const fields = request.text.format.schema.properties;
       if (fields.accepted) {
         assert.deepEqual(Object.keys(fields), ['reason', 'missingOrContradictedSignals', 'confidence', 'accepted']);
+        verifierInputs.push(request.input.at(-1).content);
         phases.push('verify');
         const accepted = phases.length === 4;
         return providerReply({ accepted, confidence: 1, reason: 'Fixture verdict',
@@ -100,6 +102,17 @@ test('the shorter Luna plan preserves all operations, independent verification a
   });
   assert.deepEqual(phases, ['plan', 'verify', 'plan', 'verify']);
   plannerPayloads.forEach(checkPlannerSchema);
+  for (const payload of verifierInputs) {
+    const evidence = JSON.parse(payload);
+    assert.equal(evidence.originalText, input.text);
+    assert.equal(evidence.candidate.isoInstant, '2027-01-01T10:00:00Z');
+    assert.ok(evidence.deterministicValidation.passed);
+    assert.match(payload, /"hours":1/);
+    assert.match(payload, /"baseStep":0/);
+    assert.match(payload, /"name":"shift_datetime"/);
+    assert.doesNotMatch(payload, /plan_ir_select_candidate|presentationFormat|"durationMs"|"usage"|"weekdayAnchor":null/);
+  }
+  assert.ok(result.debug?.trace?.some(step => step.name === 'plan_ir_select_candidate'));
   assert.deepEqual(efforts, ['none', 'low', 'low', 'low']);
   assert.equal(result.epoch, 1798797600);
   assert.equal(result.suggestedFormatIndex, 5);

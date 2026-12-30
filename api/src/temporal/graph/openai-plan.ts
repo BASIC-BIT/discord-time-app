@@ -42,13 +42,14 @@ const fullPlannerSchema = TemporalPlanPlannerSchema.extend({
   plans: z.array(plan).max(TEMPORAL_PLAN_MAX_PLANS),
 });
 
-// Emit the steps before choosing their zero-based indices. In particular, the planner
-// must be able to see both ends of a range before it identifies the endpoint steps.
-const compactPlan = plan.omit({ finalStep: true, startStep: true, endStep: true }).extend({
+// Choose endpoint indices and presentation after the operations. A time-only source
+// can keep its format for a small shift but hide a whole-day change.
+const compactPlan = plan.omit({ finalStep: true, startStep: true, endStep: true, presentationFormat: true }).extend({
   steps: z.array(step).min(1).max(TEMPORAL_PLAN_MAX_STEPS),
   finalStep: plan.shape.finalStep,
   startStep: plan.shape.startStep,
   endStep: plan.shape.endStep,
+  presentationFormat: plan.shape.presentationFormat,
 });
 const compactPlannerSchema = TemporalPlanPlannerSchema.extend({
   plans: z.array(compactPlan).max(TEMPORAL_PLAN_MAX_PLANS),
