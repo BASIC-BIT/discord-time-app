@@ -6,7 +6,7 @@ import { Overlay } from './Overlay';
 import { TimeParserAPIError } from '../lib/api-client';
 import { invoke } from '@tauri-apps/api/core';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
-const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), prewarm: vi.fn(), authStatus: vi.fn(), endpointStatus: vi.fn(), eligible: true, developer: true }));
+const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), prepare: vi.fn(), prewarm: vi.fn(), authStatus: vi.fn(), endpointStatus: vi.fn(), eligible: true, developer: true }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => ({ auto_load_clipboard: false })) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'test', setFocus: vi.fn() }), LogicalSize: class {}, PhysicalPosition: class {}, currentMonitor: vi.fn() }));
 vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ readText: vi.fn(), writeText: vi.fn() }));
@@ -15,6 +15,7 @@ vi.mock('../lib/stats', () => ({ initStats: vi.fn(), getFormatStats: vi.fn(async
 vi.mock('../lib/hosted-parser', () => ({
   canUseHostedFallback: (error: unknown) => fake.eligible && !(error && typeof error === 'object' && 'code' in error && error.code === 'needs_clarification'),
   parseHostedTime: fake.hosted,
+  prepareHostedParse: fake.prepare,
   prewarmHostedParser: fake.prewarm,
 }));
 vi.mock('../lib/hosted-auth', () => ({ getHostedAuthStatus: fake.authStatus, hostedConfigured: true }));
@@ -64,6 +65,7 @@ it('warms the relay only on a real open with cloud parsing enabled, without awai
   vi.mocked(invoke).mockRejectedValue(new Error('settings unavailable'));
   await renderOverlay(3);
   expect(fake.prewarm).toHaveBeenCalledOnce();
+  expect(fake.prepare).not.toHaveBeenCalled();
 });
 
 it('keeps the relay idle if settings lack a cloud preference or an earlier open resolves late', async () => {
@@ -77,7 +79,23 @@ it('keeps the relay idle if settings lack a cloud preference or an earlier open 
   await act(async () => vi.advanceTimersByTimeAsync(1500));
   expect(fake.parse).toHaveBeenCalledOnce();
   expect(fake.prewarm).not.toHaveBeenCalled();
+  expect(fake.prepare).not.toHaveBeenCalled();
   expect(fake.hosted).not.toHaveBeenCalled();
+});
+
+it('prepares access during the local parse and defers the expression until idle', async () => {
+  const prepared = Promise.resolve({});
+  fake.prepare.mockReturnValueOnce(prepared);
+  fake.parse.mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new Error('warming')), 400)));
+  fake.hosted.mockImplementation(() => new Promise(() => {}));
+  const { type } = await renderOverlay();
+  await type('easter');
+  await act(async () => vi.advanceTimersByTimeAsync(300));
+  expect(fake.prepare.mock.calls).toEqual([[expect.any(AbortSignal)]]);
+  expect(fake.hosted).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(700));
+  expect(fake.hosted).toHaveBeenCalledOnce();
+  expect(fake.hosted.mock.calls[0][5]).toBe(prepared);
 });
 
 it.each([0, 450, 700, 1400])('counts a %i ms local attempt toward the full second of idle input', async localMs => {
@@ -199,6 +217,8 @@ it('discards superseded input before starting cloud work', async () => {
   const { type } = await renderOverlay();
   await type('5pms'); await act(async () => vi.advanceTimersByTimeAsync(350));
   await type('6pms'); await act(async () => vi.advanceTimersByTimeAsync(650));
+  expect(fake.prepare.mock.calls[0][0].aborted).toBe(true);
+  expect(fake.prepare.mock.calls[1][0].aborted).toBe(false);
   expect(fake.hosted).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(400));
   expect(fake.hosted).toHaveBeenCalledOnce(); expect(fake.hosted.mock.calls[0][0]).toBe('6pms');

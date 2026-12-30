@@ -1,7 +1,7 @@
 import { classifyDiscordTimestampInput } from '@hammer-overlay/discord-timestamp-routing';
 import { sendNotification } from '@tauri-apps/plugin-notification';
 import { createAPIClient, TimeParserAPIError, type ParseResponse } from '../../lib/api-client';
-import { canUseHostedFallback, parseHostedTime } from '../../lib/hosted-parser';
+import { canUseHostedFallback, parseHostedTime, prepareHostedParse } from '../../lib/hosted-parser';
 import { parseFallback } from '../../lib/parse';
 import { DEVELOPER_SETTINGS } from '../../lib/developerSettings';
 
@@ -40,12 +40,17 @@ export function containsReference(text: string): boolean {
   return referenceRouting.references.length > 0 || referenceRouting.malformedCount > 0;
 }
 
+function prepareForTypedInput({ useLlmParsing, isFromClipboard, signal }: ParseRequest) {
+  return useLlmParsing && !isFromClipboard ? prepareHostedParse(signal) : undefined;
+}
+
 export async function requestParse(
   apiClient: NonNullable<Awaited<ReturnType<typeof createAPIClient>>>,
   request: ParseRequest,
   events: ParseEvents,
 ): Promise<ParseOutcome | undefined> {
   const { text, timezone, signal, requestId, referenceInstant, deterministicPreflight, discordReferenceRouting, discordReferenceShadow, active } = request;
+  const preparation = prepareForTypedInput(request);
   try {
     const result = await apiClient.parseTime(text, timezone, signal, {
       requestId,
@@ -66,7 +71,7 @@ export async function requestParse(
     if (!active()) return;
     if (error instanceof Error && error.name === 'AbortError') throw error;
     if (!request.useLlmParsing || !canUseHostedFallback(error)) return failedRequest(error, events, false);
-    if (!request.isFromClipboard) return requestHostedParse(request, events, error);
+    if (!request.isFromClipboard) return requestHostedParse(request, events, error, preparation);
     events.setCanRetryFallback(true);
     return failedRequest(error, events, true);
   }
@@ -90,7 +95,10 @@ function hostedFailureMessage(failure: TimeParserAPIError, localMessage: string)
   return failure.message;
 }
 
-async function requestHostedParse(request: ParseRequest, events: ParseEvents, fallbackError: TimeParserAPIError): Promise<ParseOutcome | undefined> {
+async function requestHostedParse(
+  request: ParseRequest, events: ParseEvents, fallbackError: TimeParserAPIError,
+  preparation: ReturnType<typeof prepareHostedParse> | undefined,
+): Promise<ParseOutcome | undefined> {
   const { text, timezone, referenceInstant, requestId, signal, active } = request;
   const { clearProgressTimers, setParseProgressMessage, setGenerationId, setEndpointWarming, setCanRetryFallback } = events;
   const localMessage = fallbackError.message;
@@ -104,7 +112,7 @@ async function requestHostedParse(request: ParseRequest, events: ParseEvents, fa
   if (!active()) return;
   setParseProgressMessage('Parsing with smart fallback. This may take a few seconds');
   try {
-    const result = await parseHostedTime(text, timezone, referenceInstant, requestId, signal);
+    const result = await parseHostedTime(text, timezone, referenceInstant, requestId, signal, preparation);
     if (!active()) return;
     if (!result) return failedRequest(fallbackError, events, false);
     setGenerationId(result.generationId);

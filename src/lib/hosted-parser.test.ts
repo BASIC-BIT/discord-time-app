@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { TimeParserAPIClient, TimeParserAPIError } from './api-client';
-import { canUseHostedFallback, parseHostedTime, prewarmHostedParser } from './hosted-parser';
+import { canUseHostedFallback, parseHostedTime, prepareHostedParse, prewarmHostedParser } from './hosted-parser';
 import { api } from '../../convex/_generated/api';
 import { getFunctionName } from 'convex/server';
 import { ConvexError } from 'convex/values';
@@ -72,6 +72,50 @@ test('only recoverable parse failures qualify for the hosted retry', () => {
   for (const error of [new Error('offline'), new TimeParserAPIError('clarify', 400, 'needs_clarification', undefined, undefined, true), new TimeParserAPIError('failed', 400), new TimeParserAPIError('unavailable', 503, undefined, undefined, undefined, true)]) {
     expect(canUseHostedFallback(error)).toBe(false);
   }
+});
+
+test('guest preparation only checks availability, then the eligible request uses it once', async () => {
+  const readInstall = vi.spyOn(localStorage, 'getItem');
+  fake.getToken.mockResolvedValueOnce(null);
+  const { signal } = new AbortController();
+  const preparation = prepareHostedParse(signal);
+  await preparation;
+  expect(fake.getToken).toHaveBeenCalledOnce();
+  expect(fake.query).toHaveBeenCalledWith(api.limits.guestFallbackEnabled, {});
+  expect(readInstall).not.toHaveBeenCalled();
+  expect(fake.action).not.toHaveBeenCalled();
+  await parseHostedTime('easter', 'UTC', now, 'id', signal, preparation);
+  expect(fake.getToken).toHaveBeenCalledOnce();
+  expect(fake.query).toHaveBeenCalledOnce();
+  expect(readInstall).toHaveBeenCalledOnce();
+  expect(fake.action).toHaveBeenCalledOnce();
+});
+
+test('unused preparation handles a sign-in failure without failing local parsing or sending guest data', async () => {
+  fake.getToken.mockRejectedValueOnce(new Error('offline'));
+  const { signal } = new AbortController();
+  const preparation = prepareHostedParse(signal);
+  await preparation;
+  expect(fake.action).not.toHaveBeenCalled();
+  await expect(parseHostedTime('easter', 'UTC', now, 'id', signal, preparation)).rejects.toMatchObject({ code: 'sign_in_required' });
+  expect(fake.query).not.toHaveBeenCalled();
+  expect(fake.action).not.toHaveBeenCalled();
+});
+
+test('abandoned guest preparation cannot send text or allocate an install ID', async () => {
+  const readInstall = vi.spyOn(localStorage, 'getItem');
+  const controller = new AbortController();
+  let resolveAvailability!: (enabled: boolean) => void;
+  const availability = new Promise<boolean>(resolve => { resolveAvailability = resolve; });
+  fake.getToken.mockResolvedValueOnce(null);
+  fake.query.mockReturnValueOnce(availability);
+  const preparation = prepareHostedParse(controller.signal);
+  await vi.waitFor(() => expect(fake.query).toHaveBeenCalledOnce());
+  controller.abort();
+  resolveAvailability(true);
+  await expect(parseHostedTime('easter', 'UTC', now, 'id', controller.signal, preparation)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(readInstall).not.toHaveBeenCalled();
+  expect(fake.action).not.toHaveBeenCalled();
 });
 
 test('signed-out users replace an invalid install ID and reuse the replacement', async () => {
