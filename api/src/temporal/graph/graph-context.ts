@@ -46,6 +46,7 @@ export interface TemporalGraphOptions {
   requestId?: string;
   signal?: AbortSignal;
   deadlineMs?: number;
+  maxModelRequests?: number;
   onModelUsage?: (usage: { inputTokens: number; outputTokens: number } | null) => void;
   maxAgentAttempts?: number;
   maxToolCalls?: number;

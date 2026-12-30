@@ -18,7 +18,7 @@ export async function prewarmHostedParser(): Promise<void> {
       logger: false,
       fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }),
     });
-    await client.action(api.temporal.warm, {});
+    await client.mutation(api.limits.prewarm, {});
   } catch {
     // Best effort. The actual fallback still checks availability, sign-in and quotas.
   }
@@ -110,7 +110,7 @@ function verifiedParse(result: Awaited<ReturnType<typeof requestHostedParse>>, r
   };
 }
 
-async function prepareSession(signal: AbortSignal) {
+async function refreshAccess(signal: AbortSignal) {
   checkCancelled(signal);
   if (!hostedConfigured) throw new TimeParserAPIError('Smart fallback is not configured in this build.', 503);
   const token = await getHostedAuthToken().catch(() => {
@@ -118,6 +118,20 @@ async function prepareSession(signal: AbortSignal) {
     throw new TimeParserAPIError('Could not refresh smart parsing sign-in. Please sign in again.', 401, 'sign_in_required');
   });
   checkCancelled(signal);
+  return { token };
+}
+
+// Only the token refresh overlaps a local parse. Its failure belongs to this
+// edit and can be discarded if no hosted request is needed.
+export function prepareHostedAccess(signal: AbortSignal) {
+  return refreshAccess(signal).catch((error: unknown) => ({ error }));
+}
+
+async function prepareSession(signal: AbortSignal, access: ReturnType<typeof prepareHostedAccess>) {
+  const session = await access;
+  checkCancelled(signal);
+  if ('error' in session) throw session.error;
+  const { token } = session;
   const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL, {
     fetch: (input, init) => fetch(input, { ...init, signal }),
   });
@@ -126,10 +140,9 @@ async function prepareSession(signal: AbortSignal) {
   return { client, guest: !token, enabled };
 }
 
-// This work belongs to one edit. A local answer can discard it without ever
-// reading the install ID, sending text, or surfacing a speculative failure.
-export function prepareHostedParse(signal: AbortSignal) {
-  return prepareSession(signal).catch((error: unknown) => ({ error }));
+// Check guest availability only after an eligible miss, during the idle wait.
+export function prepareHostedParse(signal: AbortSignal, access = prepareHostedAccess(signal)) {
+  return prepareSession(signal, access).catch((error: unknown) => ({ error }));
 }
 
 export async function parseHostedTime(

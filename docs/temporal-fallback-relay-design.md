@@ -8,7 +8,7 @@ This follows the user's decision to keep the relay simple. The earlier Lambda st
 
 The hotkey starts the RunPod warmup. Once the desktop confirms that cloud fallback is enabled, it also asks Convex to load the relay. This request carries no expression, clipboard content, account token or install ID. The overlay can start parsing immediately, even if the relay is slow or unavailable.
 
-After a typed edit clears the debounce, the desktop starts refreshing the sign-in token alongside the local parse. If the user is signed out it checks guest availability with an empty query. This preparation belongs to one edit. An eligible failure can reuse it once the idle period ends. Superseding the edit cancels its fetch. A local result needs no install ID or hosted model call. Clipboard preload skips preparation.
+After a typed edit clears the debounce, the desktop starts refreshing the sign-in token alongside the local parse. Only an eligible local failure starts the signed-out guest availability query. The query carries no expression or install ID and runs during any remaining idle wait. Superseding the edit cancels its fetch. A local result skips the query. Clipboard preload skips preparation.
 
 Luna runs only if parsing fails during warmup or a ready RunPod returns a rejected plan. The one-second idle period starts at the last edit, so the initial debounce and parsing time count toward it. A local result or clarification ends the request. Model answers pass schema and deterministic execution checks. OpenAI instant answers also receive a separate final semantic check. Ranges rely on range execution and reference guards.
 
@@ -59,7 +59,7 @@ flowchart TD
 
 ## Implementation
 
-- The anonymous `temporal:warm` action loads the same Node module as `temporal:parse`. It takes no arguments, returns null and skips the model, admission and usage writes. The desktop sends it at most once per 30 seconds in a webview and bounds its fetch at 10 seconds. Convex can still route the parse to a different worker.
+- The anonymous `limits:prewarm` mutation checks a separate deployment-wide token bucket before scheduling the internal `temporal:warm` action. At most one Node warmup can start per 30 seconds. It loads the same module as `temporal:parse` without consuming parse quota or calling a model. The desktop also applies a 30-second cooldown in each webview and bounds its fetch at 10 seconds. Convex can still route the parse to a different worker.
 - Guest logs separate time before admission, admission itself, planning and verification. Verification includes any Decisions time. Count that time once. Tier counts use the service tier returned by Responses. Compare these values with the action duration and the desktop elapsed time to account for startup and transport.
 - One Convex action accepts text, timezone, reference instant, and request ID. Server code fixes the model, prompts, schema, and reasoning. It checks guest install IDs, input sizes, timezones, and reference times before admitting a request.
 - The desktop supplies a short-lived Clerk OIDC identity token with the desktop OAuth client as its audience. Convex verifies its signature, issuer, and audience. The OpenAI key stays in Convex environment variables.
@@ -84,7 +84,9 @@ Three independent server settings are enabled in development as of December 30, 
 
 To qualify for Decisions, one plan must produce a single validated instant in the request zone. Its two operations must resolve an anchor and shift it by one nonzero unit. The executor must independently confirm the instant from an explicit numeric offset or the original Discord timestamp and requested shift. Other plans requiring verification go straight to the full verifier. This keeps a speculative request off the critical path for complex cases.
 
-Decisions checks equivalence and whether any detail changed. Accept only a well-formed pair of answers from the expected model with equivalence at least 0.97 and change probability at most 0.30. An uncertain result, invalid response, provider failure or 1.5-second timeout goes to full low-reasoning verification. Cancelling the parse stops this sequence. An escalated rejection leaves too few calls for both a fresh plan and a fresh verifier, so it yields no timestamp. Repairs always use full verification.
+Decisions checks equivalence and whether any detail changed. Accept only a well-formed pair of answers from the expected model with equivalence at least 0.97 and change probability at most 0.30. An uncertain result, invalid response, provider failure or 1.5-second timeout goes to full low-reasoning verification. Cancelling the parse stops this sequence.
+
+Every dispatched guest request counts against the four-request limit, including a timeout. After an escalation and full rejection, one remaining request cannot cover both a fresh plan and its verifier. Signed-in requests outside the guest pool retain the usual repair attempt and deadline. Repairs always use full verification. Usage totals include reported Decisions input even if the response omits the output count. An unknown receipt leaves metering incomplete because the provider may have processed a timed-out request.
 
 In compact mode, Luna writes the operations before selecting result steps and a display format. A clock adjustment uses either a literal or a reference to a clock step. The parser restores unused fields for validation and rejects a final clock without a date. The verifier still sees the original input, calendar facts, operations, alternatives and proposed result. Its request omits unused fields, timing and token counters, and a duplicate copy of the selected result. The internal trace remains complete.
 

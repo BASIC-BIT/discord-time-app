@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { TimeParserAPIClient, TimeParserAPIError } from './api-client';
-import { canUseHostedFallback, parseHostedTime, prepareHostedParse, prewarmHostedParser } from './hosted-parser';
+import { canUseHostedFallback, parseHostedTime, prepareHostedAccess, prepareHostedParse, prewarmHostedParser } from './hosted-parser';
 import { api } from '../../convex/_generated/api';
 import { getFunctionName } from 'convex/server';
 import { ConvexError } from 'convex/values';
 
-const fake = vi.hoisted(() => ({ action: vi.fn(), query: vi.fn(), getToken: vi.fn(), setAuth: vi.fn(), invoke: vi.fn(), configured: true }));
+const fake = vi.hoisted(() => ({ action: vi.fn(), mutation: vi.fn(), query: vi.fn(), getToken: vi.fn(), setAuth: vi.fn(), invoke: vi.fn(), configured: true }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: fake.invoke }));
 vi.mock('./hosted-auth', () => ({ getHostedAuthToken: fake.getToken, get hostedConfigured() { return fake.configured; } }));
-vi.mock('convex/browser', () => ({ ConvexHttpClient: class { action = fake.action; query = fake.query; setAuth = fake.setAuth; } }));
+vi.mock('convex/browser', () => ({ ConvexHttpClient: class { action = fake.action; mutation = fake.mutation; query = fake.query; setAuth = fake.setAuth; } }));
 const now = '2026-11-18T21:18:11.689Z';
 beforeEach(() => {
   const storage = new Map<string, string>();
@@ -25,16 +25,17 @@ test('relay warmup is anonymous, bounded across rapid opens and safe with an old
   try {
     fake.configured = false;
     await prewarmHostedParser();
-    expect(fake.action).not.toHaveBeenCalled();
+    expect(fake.mutation).not.toHaveBeenCalled();
     fake.configured = true;
-    fake.action.mockRejectedValueOnce(new Error('Missing action'));
+    fake.mutation.mockRejectedValueOnce(new Error('Missing mutation'));
     await Promise.all([prewarmHostedParser(), prewarmHostedParser()]);
-    expect(fake.action).toHaveBeenCalledOnce();
-    expect(getFunctionName(fake.action.mock.calls[0][0])).toBe(getFunctionName(api.temporal.warm));
-    expect(fake.action.mock.calls[0][1]).toEqual({});
+    expect(fake.mutation).toHaveBeenCalledOnce();
+    expect(getFunctionName(fake.mutation.mock.calls[0][0])).toBe(getFunctionName(api.limits.prewarm));
+    expect(fake.mutation.mock.calls[0][1]).toEqual({});
     nowMs.mockReturnValue(30_000);
     await prewarmHostedParser();
-    expect(fake.action).toHaveBeenCalledTimes(2);
+    expect(fake.mutation).toHaveBeenCalledTimes(2);
+    expect(fake.action).not.toHaveBeenCalled();
     expect(fake.getToken).not.toHaveBeenCalled();
     expect(readInstall).not.toHaveBeenCalled();
     expect(fake.query).not.toHaveBeenCalled();
@@ -78,7 +79,10 @@ test('guest preparation only checks availability, then the eligible request uses
   const readInstall = vi.spyOn(localStorage, 'getItem');
   fake.getToken.mockResolvedValueOnce(null);
   const { signal } = new AbortController();
-  const preparation = prepareHostedParse(signal);
+  const access = prepareHostedAccess(signal);
+  await access;
+  expect(fake.query).not.toHaveBeenCalled();
+  const preparation = prepareHostedParse(signal, access);
   await preparation;
   expect(fake.getToken).toHaveBeenCalledOnce();
   expect(fake.query).toHaveBeenCalledWith(api.limits.guestFallbackEnabled, {});

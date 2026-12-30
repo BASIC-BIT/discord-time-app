@@ -174,7 +174,7 @@ test('a shift without independent arithmetic proof goes straight to full verific
 
 test('an escalated rejection stays unverified when a new plan and check would exceed four calls', async () => {
   const result = await parseTemporalExpression({
-    ...input, features: fastFeatures,
+    ...input, features: fastFeatures, maxModelRequests: 4,
     openaiFetch: async (url, init) => {
       if (String(url).endsWith('/decisions')) return decisionReply(0.1, 0.8);
       return JSON.parse(String(init?.body)).text.format.schema.properties.accepted
@@ -186,6 +186,61 @@ test('an escalated rejection stays unverified when a new plan and check would ex
   assert.equal(result.epoch, undefined);
   assert.equal(result.debug?.modelCalls, 3);
   assert.equal(result.validation.passed, false);
+  assert.ok(result.debug?.trace?.some(step => step.name === 'plan_ir_repair_skipped'));
+});
+
+test('an uncapped request can repair after an unavailable Decisions check and a full rejection', async () => {
+  const phases: string[] = [];
+  const usage: unknown[] = [];
+  const result = await parseTemporalExpression({
+    ...input, features: fastFeatures, onModelUsage: value => usage.push(value),
+    openaiFetch: async (url, init) => {
+      if (String(url).endsWith('/decisions')) {
+        phases.push('decision');
+        throw new Error('network interrupted');
+      }
+      if (!JSON.parse(String(init?.body)).text.format.schema.properties.accepted) {
+        phases.push('plan');
+        return providerReply(plan);
+      }
+      phases.push('verify');
+      return providerReply(phases.length === 3
+        ? { ...acceptance, accepted: false, reason: 'Conflict', missingOrContradictedSignals: ['clock'] }
+        : acceptance);
+    },
+  });
+  assert.deepEqual(phases, ['plan', 'decision', 'verify', 'plan', 'verify']);
+  assert.equal(result.epoch, 1798797600);
+  assert.equal(result.debug?.modelCalls, 5);
+  assert.equal(usage[1], null);
+  assert.equal(result.debug?.inputTokens, 40);
+  assert.equal(result.debug?.outputTokens, 20);
+});
+
+test('Decisions usage is independent of the verdict and retains input even without an output count', async () => {
+  for (const [receipt, expected, http] of [
+    [{ input_tokens: 42 }, { inputTokens: 42, outputTokens: 0 }, 200],
+    [{ input_tokens: 0, output_tokens: 0 }, { inputTokens: 0, outputTokens: 0 }, 200],
+    [{ input_tokens: 71, output_tokens: 3 }, { inputTokens: 71, outputTokens: 3 }, 200],
+    [{ input_tokens: 33 }, { inputTokens: 33, outputTokens: 0 }, 503],
+    [{}, null, 200],
+  ] as const) {
+    const usage: unknown[] = [];
+    const result = await parseTemporalExpression({
+      ...input, features: fastFeatures, onModelUsage: value => usage.push(value),
+      openaiFetch: async (url, init) => {
+        if (String(url).endsWith('/decisions')) {
+          return Response.json({ ...decisionData(), usage: receipt }, { status: http });
+        }
+        const verify = JSON.parse(String(init?.body)).text.format.schema.properties.accepted;
+        return providerReply(verify ? acceptance : plan);
+      },
+    });
+    assert.equal(result.epoch, 1798797600);
+    assert.deepEqual(usage[1], expected);
+    assert.equal(result.debug?.modelCalls, http === 200 ? 2 : 3);
+    assert.equal(result.debug?.inputTokens, (http === 200 ? 10 : 20) + (expected?.inputTokens ?? 0));
+  }
 });
 
 test('an unmatched signed shift cannot use Decisions, even if a model would accept it', async () => {

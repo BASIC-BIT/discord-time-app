@@ -49,9 +49,9 @@ export async function runPlanIrPath(
   const startedAt = nowMs();
   const first = await runPlanIrAttempt(request, options);
   if (!first.debug?.trace || !isRepairablePlanAttempt(first, options)) return first;
-  // A fresh plan needs a verifier. After an escalation a fourth call alone
-  // cannot produce another independently checked instant.
-  if ((first.debug.modelCalls ?? 0) > 2) {
+  // Reserve both a plan and a verifier only when the caller caps requests.
+  // The guest transport counts attempts even if their responses are lost.
+  if (options.maxModelRequests !== undefined && (first.debug.modelCalls ?? 0) + 2 > options.maxModelRequests) {
     first.debug.trace.push({ index: first.debug.trace.length + 1, type: 'router', name: 'plan_ir_repair_skipped', output: { reason: 'insufficient_call_budget' } });
     return first;
   }

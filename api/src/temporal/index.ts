@@ -19,6 +19,7 @@ type ParseTemporalParams = {
   requestId?: string;
   signal?: AbortSignal;
   deadlineMs?: number;
+  maxModelRequests?: number;
   onModelUsage?: TemporalGraphOptions['onModelUsage'];
 };
 
@@ -28,6 +29,7 @@ export async function parseTemporalExpression(params: ParseTemporalParams): Prom
     ? { implementations }
     : { openaiApiKey: params.openaiApiKey, implementations };
   if (params.openaiFetch !== undefined) options.openaiFetch = params.openaiFetch;
+  if (params.maxModelRequests !== undefined) options.maxModelRequests = params.maxModelRequests;
   if (params.onModelUsage !== undefined) options.onModelUsage = params.onModelUsage;
   if (params.features !== undefined) {
     options.features = params.features;

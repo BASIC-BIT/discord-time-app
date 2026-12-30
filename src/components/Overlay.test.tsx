@@ -6,7 +6,7 @@ import { Overlay } from './Overlay';
 import { TimeParserAPIError } from '../lib/api-client';
 import { invoke } from '@tauri-apps/api/core';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
-const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), prepare: vi.fn(), prewarm: vi.fn(), authStatus: vi.fn(), endpointStatus: vi.fn(), eligible: true, developer: true }));
+const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), access: vi.fn(), prepare: vi.fn(), prewarm: vi.fn(), authStatus: vi.fn(), endpointStatus: vi.fn(), eligible: true, developer: true }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => ({ auto_load_clipboard: false })) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'test', setFocus: vi.fn() }), LogicalSize: class {}, PhysicalPosition: class {}, currentMonitor: vi.fn() }));
 vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ readText: vi.fn(), writeText: vi.fn() }));
@@ -15,6 +15,7 @@ vi.mock('../lib/stats', () => ({ initStats: vi.fn(), getFormatStats: vi.fn(async
 vi.mock('../lib/hosted-parser', () => ({
   canUseHostedFallback: (error: unknown) => fake.eligible && !(error && typeof error === 'object' && 'code' in error && error.code === 'needs_clarification'),
   parseHostedTime: fake.hosted,
+  prepareHostedAccess: fake.access,
   prepareHostedParse: fake.prepare,
   prewarmHostedParser: fake.prewarm,
 }));
@@ -84,6 +85,8 @@ it('keeps the relay idle if settings lack a cloud preference or an earlier open 
 });
 
 it('prepares access during the local parse and defers the expression until idle', async () => {
+  const access = Promise.resolve({ token: null });
+  fake.access.mockReturnValueOnce(access);
   const prepared = Promise.resolve({});
   fake.prepare.mockReturnValueOnce(prepared);
   fake.parse.mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new Error('warming')), 400)));
@@ -91,11 +94,24 @@ it('prepares access during the local parse and defers the expression until idle'
   const { type } = await renderOverlay();
   await type('easter');
   await act(async () => vi.advanceTimersByTimeAsync(300));
-  expect(fake.prepare.mock.calls).toEqual([[expect.any(AbortSignal)]]);
+  expect(fake.access.mock.calls).toEqual([[expect.any(AbortSignal)]]);
+  expect(fake.prepare).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(400));
+  expect(fake.prepare.mock.calls).toEqual([[fake.access.mock.calls[0][0], access]]);
   expect(fake.hosted).not.toHaveBeenCalled();
-  await act(async () => vi.advanceTimersByTimeAsync(700));
+  await act(async () => vi.advanceTimersByTimeAsync(300));
   expect(fake.hosted).toHaveBeenCalledOnce();
   expect(fake.hosted.mock.calls[0][5]).toBe(prepared);
+});
+
+it('does not check guest availability when the local parser succeeds', async () => {
+  fake.parse.mockResolvedValueOnce({ epoch: 1795125600, method: 'deterministic', confidence: 1, suggestedFormatIndex: 0 });
+  const { type } = await renderOverlay();
+  await type('5pm');
+  await act(async () => vi.advanceTimersByTimeAsync(1200));
+  expect(fake.access).toHaveBeenCalledOnce();
+  expect(fake.prepare).not.toHaveBeenCalled();
+  expect(fake.hosted).not.toHaveBeenCalled();
 });
 
 it.each([0, 450, 700, 1400])('counts a %i ms local attempt toward the full second of idle input', async localMs => {

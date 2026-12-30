@@ -1,7 +1,7 @@
 'use node';
 
 import { v, ConvexError, type Infer } from 'convex/values';
-import { action, type ActionCtx } from './_generated/server';
+import { action, internalAction, type ActionCtx } from './_generated/server';
 import { internal } from './_generated/api';
 import { admitWithConflictRetries } from './admission';
 import { parseTemporalExpression } from '../api/src/temporal/index';
@@ -262,7 +262,7 @@ function modelTimings(result: TemporalParseResponse | undefined) {
 }
 
 // Load this same Node module on overlay open. No model, admission, identity or database access.
-export const warm = action({
+export const warm = internalAction({
   args: {},
   returns: v.null(),
   handler: () => null,
@@ -298,7 +298,7 @@ export const parse = action({
         text: args.text, timeZone: args.tz, referenceInstant: args.now,
         requestId: args.requestId, openaiApiKey: apiKey,
         openaiModel: MODEL, openaiReasoningEffort: 'low',
-        ...(guest ? { openaiFetch: guestModelFetch(
+        ...(guest ? { maxModelRequests: GUEST_MAX_MODEL_REQUESTS, openaiFetch: guestModelFetch(
           reason => { guard.limit = reason; },
           fast => { if (fast) guard.fastResponses++; else guard.otherResponses++; },
         ) } : {}),

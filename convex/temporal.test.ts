@@ -60,12 +60,23 @@ const guestResult: TemporalParseResponse = {
   assumptions: [], ambiguity: [], validation: { passed: true, warnings: [], checks: [] },
 };
 
-test('anonymous warmup needs no credentials, runs no model and leaves quotas and usage untouched', async () => {
+test('anonymous warmup shares one Node start per 30 seconds without using parse quotas or calling a model', async () => {
   vi.stubEnv('OPENAI_API_KEY', undefined);
   vi.stubEnv('GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT', '0');
   const t = convexTest(schema, modules);
-  await expect(t.action(api.temporal.warm, {})).resolves.toBeNull();
-  await expect(t.withIdentity({ subject: 'warm-test' }).action(api.temporal.warm, {})).resolves.toBeNull();
+  rateLimiter.register(t);
+  vi.useFakeTimers();
+  try {
+    const scheduled = () => t.run(ctx => ctx.db.system.query('_scheduled_functions').collect());
+    await expect(t.mutation(api.limits.prewarm, {})).resolves.toBeNull();
+    await expect(t.withIdentity({ subject: 'warm-test' }).mutation(api.limits.prewarm, {})).resolves.toBeNull();
+    expect(await scheduled()).toMatchObject([{ name: 'temporal:warm', args: [{}] }]);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    vi.advanceTimersByTime(30_000);
+    await t.mutation(api.limits.prewarm, {});
+    expect((await scheduled()).filter(row => row.state.kind === 'pending')).toHaveLength(1);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+  } finally { vi.useRealTimers(); }
   expect(parseTemporalExpression).not.toHaveBeenCalled();
   await t.run(async ctx => {
     for (const table of ['guestBudget', 'guestInstalls', 'usage', 'users'] as const) {
@@ -87,6 +98,7 @@ test.each([undefined, 'true', 'false', 'invalid'])('selects the %s compact setti
     expect(options.features?.compactPlanSteps).toBe(setting === 'true');
     expect(options.features?.fastServiceTier).toBe(setting === 'true');
     expect(options.features?.decisionVerifier).toBe(setting === 'true');
+    expect(options.maxModelRequests).toBe(4);
     expect(options.features?.fastFirstPlan).toBeFalsy();
     expect(options.openaiReasoningEffort).toBe('low');
   } finally { vi.unstubAllEnvs(); }
@@ -112,6 +124,7 @@ test.each([
     });
     expect(options.openaiReasoningEffort).toBe('low');
     expect(options.openaiFetch).toBeUndefined();
+    expect(options.maxModelRequests).toBeUndefined();
   } finally { vi.unstubAllEnvs(); }
 });
 

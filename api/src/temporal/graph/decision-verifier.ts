@@ -4,6 +4,7 @@ import type { TemporalPlan } from '../plan-ir';
 import type { EnrichedCandidate, TemporalAgentTraceStep, TemporalFinalValidation, TemporalParseRequest } from '../types';
 import { discordReferenceFinalCandidateIsGrounded } from './discord-plan';
 import { elapsedMs, nowMs, throwIfCancelled, type TemporalGraphOptions } from './graph-context';
+import { modelUsageFromUnknown } from './model';
 
 function shiftOperands(plan: TemporalPlan, zone: string) {
   const [anchor, shift] = plan.steps;
@@ -53,9 +54,9 @@ const verdict = z.object({
   model: z.literal('gpt-6-luna'),
   answers: z.tuple([predicate('equal'), predicate('changed')]),
 });
-const usage = z.object({ usage: z.object({
-  input_tokens: z.number().int().positive(), output_tokens: z.literal(0),
-}) });
+// A Decisions receipt can omit output tokens. Preserve any reported output
+// and keep an absent input count distinct from a reported zero.
+const usage = z.object({ usage: z.looseObject({ input_tokens: z.number().int().nonnegative() }) });
 
 export async function verifyCheckedShift(
   text: string, program: string, options: TemporalGraphOptions, trace: TemporalAgentTraceStep[],
@@ -66,6 +67,7 @@ export async function verifyCheckedShift(
   const timeout = AbortSignal.timeout(1500);
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
   let data: unknown;
+  let ok = false;
   try {
     const response = await (options.openaiFetch ?? fetch)('https://api.openai.com/v1/decisions', {
       method: 'POST', signal,
@@ -76,14 +78,16 @@ export async function verifyCheckedShift(
         questions,
       }),
     });
-    if (response.ok) data = await response.json();
+    data = await response.json();
+    ok = response.ok;
   } catch {
     // A failed optional check never authorizes an answer.
   }
   const tokens = usage.safeParse(data);
-  record(tokens.success ? { inputTokens: tokens.data.usage.input_tokens, outputTokens: 0 } : null);
+  // A missing receipt (including a timeout) cannot establish zero usage.
+  record(tokens.success ? modelUsageFromUnknown(tokens.data.usage) : null);
   throwIfCancelled(options.signal);
-  const parsed = verdict.safeParse(data);
+  const parsed = verdict.safeParse(ok ? data : undefined);
   const [equal, changed] = parsed.data?.answers ?? [];
   const accepted = !signal.aborted && !!equal && !!changed && equal.probability >= 0.97 && changed.probability <= 0.30;
   trace.push({
