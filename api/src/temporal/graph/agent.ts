@@ -458,7 +458,7 @@ export async function runAgentGraph(
     finalizeCandidateTool,
     askClarificationTool,
   ];
-  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options.onModelUsage, options.openaiFetch);
+  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options);
   const modelWithTools = model.bindTools(tools, { parallel_tool_calls: true });
 
   const llmCall = async (state: typeof MessagesAnnotation.State) => {

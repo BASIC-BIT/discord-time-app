@@ -9,7 +9,10 @@ import {
   type LangfuseCallbackParams,
 } from './graph-context';
 
-export function createChatModel(apiKey: string, model: string, reasoningEffort: string, onUsage?: TemporalGraphOptions['onModelUsage'], openaiFetch?: typeof fetch): ChatOpenAI {
+export function createChatModel(
+  apiKey: string, model: string, reasoningEffort: string,
+  { onModelUsage: onUsage, openaiFetch, features }: Pick<TemporalGraphOptions, 'onModelUsage' | 'openaiFetch' | 'features'>,
+): ChatOpenAI {
   const callbacks: ChatOpenAI['callbacks'] = onUsage === undefined ? [] : [{
     handleLLMEnd(output) {
       const generation = output.generations[0]?.[0];
@@ -20,12 +23,19 @@ export function createChatModel(apiKey: string, model: string, reasoningEffort: 
     handleLLMError() { onUsage(null); },
   }];
   if (model.startsWith('gpt-5') || model.startsWith('gpt-6')) {
+    const fast = features?.fastServiceTier && model === 'gpt-6-luna';
     const reasoning = { effort: normalizeReasoningEffort(reasoningEffort), summary: 'auto' as const };
     return new ChatOpenAI({
       apiKey, model, callbacks, useResponsesApi: true, reasoning,
       // This SDK version does not recognize GPT-6 in its reasoning-model check.
-      ...(model.startsWith('gpt-6') ? { modelKwargs: { reasoning } } : {}),
-      ...(openaiFetch ? { configuration: { fetch: openaiFetch }, maxRetries: 0 } : {}),
+      ...(model.startsWith('gpt-6') ? { modelKwargs: {
+        reasoning,
+        ...(fast ? { service_tier: 'fast' } : {}),
+      } } : {}),
+      ...(openaiFetch ? { configuration: { fetch: openaiFetch } } : {}),
+      // The parser already has a bounded repair. Retrying a capped response
+      // inside the SDK can repeatedly pay for the same incomplete plan.
+      ...(openaiFetch || fast ? { maxRetries: 0 } : {}),
     });
   }
   if (openaiFetch) throw new Error('A guarded OpenAI request requires a Responses API model.');

@@ -394,7 +394,7 @@ export async function validateDeterministicResolvedResponse(
 
   const modelName = options.openaiModel ?? DEFAULT_OPENAI_MODEL;
   const reasoningEffort = options.openaiReasoningEffort ?? DEFAULT_OPENAI_REASONING_EFFORT;
-  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options.onModelUsage, options.openaiFetch);
+  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options);
   const trace: TemporalAgentTraceStep[] = [];
   const langfuseHandler = await createLangfuseHandler(options, request);
   const callbacks = langfuseHandler === null ? undefined : [langfuseHandler];

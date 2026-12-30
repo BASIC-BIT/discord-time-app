@@ -140,6 +140,8 @@ function compactFeatureFlags(features: TemporalFeatureFlags): TemporalFeatureFla
   }
   if (features.compactPlanSteps !== undefined) compact.compactPlanSteps = features.compactPlanSteps;
   if (features.fastFirstPlan !== undefined) compact.fastFirstPlan = features.fastFirstPlan;
+  if (features.fastServiceTier !== undefined) compact.fastServiceTier = features.fastServiceTier;
+  if (features.decisionVerifier !== undefined) compact.decisionVerifier = features.decisionVerifier;
   if (features.semanticConsistencyGate !== undefined) {
     compact.semanticConsistencyGate = features.semanticConsistencyGate;
   }

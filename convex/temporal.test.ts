@@ -76,6 +76,8 @@ test('anonymous warmup needs no credentials, runs no model and leaves quotas and
 
 test.each([undefined, 'true', 'false', 'invalid'])('selects the %s compact setting on the relay without lowering verification effort', async setting => {
   vi.stubEnv('TEMPORAL_COMPACT_PLAN_STEPS', setting);
+  vi.stubEnv('TEMPORAL_FAST_SERVICE_TIER', setting);
+  vi.stubEnv('TEMPORAL_DECISION_VERIFIER', setting);
   const t = convexTest(schema, modules);
   rateLimiter.register(t);
   vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
@@ -83,8 +85,33 @@ test.each([undefined, 'true', 'false', 'invalid'])('selects the %s compact setti
     await t.action(api.temporal.parse, guestArgs);
     const options = vi.mocked(parseTemporalExpression).mock.calls[0][0];
     expect(options.features?.compactPlanSteps).toBe(setting === 'true');
+    expect(options.features?.fastServiceTier).toBe(setting === 'true');
+    expect(options.features?.decisionVerifier).toBe(setting === 'true');
     expect(options.features?.fastFirstPlan).toBeFalsy();
     expect(options.openaiReasoningEffort).toBe('low');
+  } finally { vi.unstubAllEnvs(); }
+});
+
+test.each([
+  ['TEMPORAL_COMPACT_PLAN_STEPS', 'compactPlanSteps'],
+  ['TEMPORAL_FAST_SERVICE_TIER', 'fastServiceTier'],
+  ['TEMPORAL_DECISION_VERIFIER', 'decisionVerifier'],
+] as const)('enables only %s for signed-in requests', async (setting, feature) => {
+  const t = convexTest(schema, modules);
+  rateLimiter.register(t);
+  vi.mocked(parseTemporalExpression).mockResolvedValue(guestResult);
+  vi.stubEnv('TEMPORAL_COMPACT_PLAN_STEPS', undefined);
+  vi.stubEnv('TEMPORAL_FAST_SERVICE_TIER', undefined);
+  vi.stubEnv('TEMPORAL_DECISION_VERIFIER', undefined);
+  vi.stubEnv(setting, 'true');
+  try {
+    await t.withIdentity({ subject: 'flag-test' }).action(api.temporal.parse, args);
+    const options = vi.mocked(parseTemporalExpression).mock.calls[0][0];
+    expect(options.features).toMatchObject({
+      compactPlanSteps: false, fastServiceTier: false, decisionVerifier: false, [feature]: true,
+    });
+    expect(options.openaiReasoningEffort).toBe('low');
+    expect(options.openaiFetch).toBeUndefined();
   } finally { vi.unstubAllEnvs(); }
 });
 
@@ -212,6 +239,35 @@ test('bounds paid guest provider requests and output', async () => {
   } finally { provider.mockRestore(); }
 });
 
+test('Decisions shares the guest request count and byte cap without receiving Responses parameters', async () => {
+  const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({}));
+  try {
+    const send = guestModelFetch();
+    const url = 'https://api.openai.com/v1/decisions';
+    await expect(send('https://example.org/v1/decisions', { body: '{}' })).rejects.toThrow('Decisions API');
+    await send(url, { body: '{}' });
+    expect(JSON.parse(provider.mock.calls[0][1]!.body as string)).toEqual({});
+    for (let i = 0; i < 3; i++) await send('https://api.openai.com/v1/responses', { body: '{}' });
+    await expect(send(url, { body: '{}' })).rejects.toThrow('limit exceeded');
+    await expect(guestModelFetch()(url, { body: JSON.stringify({ input: '日'.repeat(22_000) }) })).rejects.toThrow('limit exceeded');
+    expect(provider).toHaveBeenCalledTimes(4);
+  } finally { provider.mockRestore(); }
+});
+
+test('relay tier counts reflect the Responses receipt and exclude Decisions', async () => {
+  const provider = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => Response.json({ service_tier: 'fast' }))
+    .mockImplementationOnce(async () => Response.json({ service_tier: 'default' }))
+    .mockImplementationOnce(async () => Response.json({ answers: [] }));
+  try {
+    const receipt = vi.fn();
+    const send = guestModelFetch(undefined, receipt);
+    await send('https://api.openai.com/v1/responses', { body: '{}' });
+    await send('https://api.openai.com/v1/responses', { body: JSON.stringify({ service_tier: 'fast' }) });
+    await send('https://api.openai.com/v1/decisions', { body: '{}' });
+    expect(receipt.mock.calls).toEqual([[true], [false]]);
+  } finally { provider.mockRestore(); }
+});
+
 test('reports upstream output exhaustion as a guest processing limit', async () => {
   const t = convexTest(schema, modules);
   rateLimiter.register(t);
@@ -234,7 +290,7 @@ test('reports upstream output exhaustion as a guest processing limit', async () 
   } finally { provider.mockRestore(); }
 });
 
-test('sends low reasoning and the output limit in the real Luna SDK request', async () => {
+test.each([false, true])('sends low reasoning and the output limit in the real Luna SDK request (Fast %s)', async fastServiceTier => {
   const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(
     JSON.stringify({ error: { message: 'Synthetic provider failure', type: 'invalid_request_error' } }),
     { status: 400, headers: { 'Content-Type': 'application/json' } },
@@ -244,12 +300,13 @@ test('sends low reasoning and the output limit in the real Luna SDK request', as
     await real.parseTemporalExpression({
       text: 'easter', timeZone: args.tz, referenceInstant: args.now,
       openaiApiKey: 'synthetic-test-key', openaiModel: 'gpt-6-luna', openaiReasoningEffort: 'low',
-      features: { planIr: true, deterministicPreflight: false, discordReferenceRouting: true },
+      features: { planIr: true, deterministicPreflight: false, discordReferenceRouting: true, fastServiceTier },
       openaiFetch: guestModelFetch(),
     }).catch(() => undefined);
     expect(provider).toHaveBeenCalled();
     for (const [url, init] of provider.mock.calls) {
       expect(String(url).endsWith('/responses')).toBe(true);
+      expect(JSON.parse(init!.body as string).service_tier).toBe(fastServiceTier ? 'fast' : undefined);
       expect(JSON.parse(init!.body as string)).toMatchObject({
         model: 'gpt-6-luna', reasoning: { effort: 'low' }, max_output_tokens: 2048,
       });

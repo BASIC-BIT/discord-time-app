@@ -167,6 +167,8 @@ export interface TemporalFeatureFlags {
   planIr?: boolean;
   compactPlanSteps?: boolean;
   fastFirstPlan?: boolean;
+  fastServiceTier?: boolean;
+  decisionVerifier?: boolean;
   semanticConsistencyGate?: boolean;
   discordReferenceRouting?: boolean;
   discordReferenceShadow?: boolean;

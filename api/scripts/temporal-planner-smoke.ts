@@ -55,6 +55,154 @@ const plan = {
   }],
 };
 
+const fastFeatures = { ...input.features, fastServiceTier: true, decisionVerifier: true, compactPlanSteps: true };
+const acceptance = { accepted: true, confidence: 1, reason: 'Verified', missingOrContradictedSignals: [] };
+function decisionData(equal = 1, changed = 0) {
+  return {
+    model: input.openaiModel, usage: { input_tokens: 120, output_tokens: 0 },
+    answers: [{ type: 'predicate', name: 'equal', probability: equal }, { type: 'predicate', name: 'changed', probability: changed }],
+  };
+}
+
+function decisionReply(equal = 1, changed = 0) {
+  return Response.json(decisionData(equal, changed));
+}
+
+test('one Fast plan and a checked Decisions verdict preserve the timestamp, style, usage and evidence', async () => {
+  const requests: string[] = [];
+  const usage: unknown[] = [];
+  const result = await parseTemporalExpression({
+    ...input, features: fastFeatures, onModelUsage: value => usage.push(value),
+    openaiFetch: async (url, init) => {
+      requests.push(String(url));
+      const body = JSON.parse(String(init?.body));
+      if (requests.length === 1) {
+        assert.equal(body.service_tier, 'fast');
+        assert.equal(body.reasoning.effort, 'low');
+        return providerReply(plan);
+      }
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ' + input.openaiApiKey);
+      assert.equal(body.service_tier, undefined);
+      assert.equal(body.model, 'gpt-6-luna');
+      assert.equal(body.questions.length, 2);
+      assert.deepEqual(body.input[0].content[0].data, {
+        user_request: input.text, calendar_program: '#0: <t:1798794000:F>; #1: shift #0 by +1 hours',
+      });
+      return decisionReply(0.99, 0.12);
+    },
+  });
+  assert.deepEqual(requests, ['https://api.openai.com/v1/responses', 'https://api.openai.com/v1/decisions']);
+  assert.equal(result.epoch, 1798797600);
+  assert.equal(result.suggestedFormatIndex, 5);
+  assert.equal(result.debug?.modelCalls, 2);
+  assert.equal(result.debug?.inputTokens, 130);
+  assert.equal(result.debug?.outputTokens, 5);
+  assert.equal(result.debug?.featureFlags?.decisionVerifier, true);
+  assert.equal(result.debug?.featureFlags?.fastServiceTier, true);
+  assert.equal(result.debug?.finalValidation?.accepted, true);
+  assert.deepEqual(usage, [{ inputTokens: 10, outputTokens: 5 }, { inputTokens: 120, outputTokens: 0 }]);
+});
+
+test('uncertain, refused, malformed and unavailable Decisions checks require the full verifier', async () => {
+  const fallback = [
+    () => decisionReply(0.96), () => decisionReply(1, 0.31), () => decisionReply(2),
+    () => Response.json({ ...decisionData(), model: 'unexpected' }),
+    () => Response.json({ ...decisionData(), answers: decisionData(0, 1).answers.reverse() }),
+    () => Response.json({ answers: [{ type: 'refusal' }] }),
+    () => Response.json({ answers: [] }, { status: 503 }),
+    () => { throw new Error('offline'); },
+  ];
+  for (const respond of fallback) {
+    const phases: string[] = [];
+    const result = await parseTemporalExpression({
+      ...input, features: fastFeatures,
+      openaiFetch: async (url, init) => {
+        if (String(url).endsWith('/decisions')) { phases.push('decision'); return respond(); }
+        const body = JSON.parse(String(init?.body));
+        assert.equal(body.service_tier, 'fast');
+        if (body.text.format.schema.properties.accepted) {
+          phases.push('verify');
+          return providerReply(acceptance);
+        }
+        phases.push('plan');
+        return providerReply(plan);
+      },
+    });
+    assert.deepEqual(phases, ['plan', 'decision', 'verify']);
+    assert.equal(result.epoch, 1798797600);
+    assert.equal(result.debug?.modelCalls, 3);
+  }
+});
+
+test('cancellation during Decisions discards a late approval and cannot start another paid call', async () => {
+  const controller = new AbortController();
+  const calls: string[] = [];
+  let cancelled = false;
+  await assert.rejects(parseTemporalExpression({
+    ...input, features: fastFeatures, signal: controller.signal,
+    openaiFetch: async (url, init) => {
+      calls.push(String(url));
+      if (calls.length === 1) return providerReply(plan);
+      controller.abort();
+      cancelled = init?.signal?.aborted === true;
+      return decisionReply();
+    },
+  }), { name: 'AbortError' });
+  assert.ok(cancelled);
+  assert.deepEqual(calls, ['https://api.openai.com/v1/responses', 'https://api.openai.com/v1/decisions']);
+});
+
+test('a shift without independent arithmetic proof goes straight to full verification', async () => {
+  const relative = structuredClone(plan);
+  const anchor = relative.plans[0]!.steps[0]!;
+  assert.ok('query' in anchor);
+  anchor.query = 'now';
+  const phases: string[] = [];
+  const result = await parseTemporalExpression({
+    ...input, features: fastFeatures, text: 'an hour from now',
+    openaiFetch: async (url, init) => {
+      if (String(url).endsWith('/decisions')) { phases.push('decision'); return decisionReply(); }
+      const verify = JSON.parse(String(init?.body)).text.format.schema.properties.accepted;
+      phases.push(verify ? 'verify' : 'plan');
+      return providerReply(verify ? acceptance : relative);
+    },
+  });
+  assert.deepEqual(phases, ['plan', 'verify']);
+  assert.equal(result.debug?.modelCalls, 2);
+  assert.equal(result.epoch, Date.parse(input.referenceInstant) / 1000 + 3600);
+});
+
+test('an escalated rejection stays unverified when a new plan and check would exceed four calls', async () => {
+  const result = await parseTemporalExpression({
+    ...input, features: fastFeatures,
+    openaiFetch: async (url, init) => {
+      if (String(url).endsWith('/decisions')) return decisionReply(0.1, 0.8);
+      return JSON.parse(String(init?.body)).text.format.schema.properties.accepted
+        ? providerReply({ ...acceptance, accepted: false, reason: 'Conflict', missingOrContradictedSignals: ['clock'] })
+        : providerReply(plan);
+    },
+  });
+  assert.equal(result.status, 'needs_clarification');
+  assert.equal(result.epoch, undefined);
+  assert.equal(result.debug?.modelCalls, 3);
+  assert.equal(result.validation.passed, false);
+});
+
+test('an unmatched signed shift cannot use Decisions, even if a model would accept it', async () => {
+  const urls: string[] = [];
+  const result = await parseTemporalExpression({
+    ...input, features: fastFeatures, text: '<t:1798794000:F> - 1 hour',
+    openaiFetch: async (url, init) => {
+      urls.push(String(url));
+      const body = JSON.parse(String(init?.body));
+      assert.equal(body.service_tier, 'fast');
+      return providerReply(plan);
+    },
+  });
+  assert.equal(result.epoch, undefined);
+  assert.deepEqual(urls, Array(2).fill('https://api.openai.com/v1/responses'));
+});
+
 function checkPlannerSchema(payload: string) {
   const schema = JSON.parse(payload).text.format.schema;
   const fields = schema.properties.plans.items.properties;
@@ -310,8 +458,8 @@ test('numeric offset checks distinguish elapsed time and calendar noon across th
   function check(text: string, isoInstant: string) {
     const candidate = candidateFromProposal({ isoInstant, timeZone, precision: 'datetime', assumptions: [] });
     const trace: TemporalAgentTraceStep[] = [];
-    const conflict = validatePlanOffset({ text, calendarContext }, candidate, trace);
-    return { conflict, trace };
+    const result = validatePlanOffset({ text, calendarContext }, candidate, trace);
+    return { conflict: result?.matched === false ? result.reason : undefined, trace };
   }
   const hour = check('1 hour from now', '2026-03-08T07:30:05Z');
   assert.equal(hour.conflict, undefined);

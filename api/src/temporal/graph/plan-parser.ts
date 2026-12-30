@@ -8,6 +8,7 @@ import { planIrSystemPrompt } from './agent-prompts';
 import { groundBareClockPlanClarification, runPlanIrAmbiguityPolicy } from './ambiguity';
 import { parsePredictedPlanIr } from './endpoint-contract';
 import { validateFinalAnswer, responseFromRejectedFinalValidation } from './final-validation';
+import { checkedShift, verifyCheckedShift } from './decision-verifier';
 import {
   nowMs,
   elapsedMs,
@@ -48,6 +49,12 @@ export async function runPlanIrPath(
   const startedAt = nowMs();
   const first = await runPlanIrAttempt(request, options);
   if (!first.debug?.trace || !isRepairablePlanAttempt(first, options)) return first;
+  // A fresh plan needs a verifier. After an escalation a fourth call alone
+  // cannot produce another independently checked instant.
+  if ((first.debug.modelCalls ?? 0) > 2) {
+    first.debug.trace.push({ index: first.debug.trace.length + 1, type: 'router', name: 'plan_ir_repair_skipped', output: { reason: 'insufficient_call_budget' } });
+    return first;
+  }
 
   // Retry concrete plan errors once, including contradictions found by final validation.
   const feedback = JSON.stringify({
@@ -140,7 +147,7 @@ async function runPlanIrAttempt(
   const agentContext = collectTemporalAgentContext(request);
   const langfuseHandler = await createLangfuseHandler(options, request);
   const callbacks = langfuseHandler === null ? undefined : [langfuseHandler];
-  const { planner, verifier, compactSteps, traceOptions } = createPlanModels(
+  const { planner, verifier, compactSteps, decisions, traceOptions } = createPlanModels(
     options, options.openaiApiKey, modelName, reasoningEffort, repairFeedback !== undefined,
   );
   const system = planIrSystemPrompt(request, agentContext, compactSteps);
@@ -248,15 +255,31 @@ async function runPlanIrAttempt(
   const { candidate: selected, count } = result;
   return validatePlannedCandidate();
 
+  async function checkSimpleShift(offsetMatched: boolean, recordUsage: NonNullable<TemporalGraphOptions['onModelUsage']>) {
+    if (!decisions || count !== 1 || plans.length !== 1 || repairFeedback !== undefined) return;
+    const program = checkedShift(request, selected.plan, selected.enriched, offsetMatched);
+    if (!program) return;
+    return verifyCheckedShift(request.text, program, options, trace, usage => {
+      recordUsage(usage);
+      options.onModelUsage?.(usage);
+    });
+  }
+
   async function validatePlannedCandidate(): Promise<TemporalParseResponse> {
-    const conflict = compactSteps && validatePlanOffset(request, selected.enriched.candidate, trace);
-    if (conflict) {
-      const response = responseFromFailedPlanIr(conflict, trace, count, toolPasses, 1, getLangfuseTraceId(langfuseHandler));
+    const offset = compactSteps || decisions ? validatePlanOffset(request, selected.enriched.candidate, trace) : undefined;
+    if (offset?.matched === false) {
+      const response = responseFromFailedPlanIr(offset.reason, trace, count, toolPasses, 1, getLangfuseTraceId(langfuseHandler));
       attachPlanDebug(response);
       return response;
     }
     const finalValidationStartedAt = nowMs();
-    const finalValidation = await validateFinalAnswer(
+    const recordUsage: NonNullable<TemporalGraphOptions['onModelUsage']> = usage => {
+      modelCalls += 1;
+      inputTokens += usage?.inputTokens ?? 0;
+      outputTokens += usage?.outputTokens ?? 0;
+    };
+    const decision = await checkSimpleShift(offset?.matched === true, recordUsage);
+    const finalValidation = decision ?? await validateFinalAnswer(
       verifier,
       request,
       selected.enriched,
@@ -264,12 +287,9 @@ async function runPlanIrAttempt(
       trace,
       callbacks,
       options.signal,
-      (validationUsage) => {
-        modelCalls += 1;
-        inputTokens += validationUsage.inputTokens;
-        outputTokens += validationUsage.outputTokens;
-      },
+      recordUsage,
       compactSteps,
+      decisions,
     );
     trace.push({
       index: trace.length + 1,

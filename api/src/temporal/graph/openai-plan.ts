@@ -59,8 +59,9 @@ export function createPlanModels(
   options: TemporalGraphOptions, apiKey: string, modelName: string, reasoningEffort: string, repairing: boolean,
 ) {
   const compactSteps = options.features?.compactPlanSteps === true;
+  const decisions = options.features?.decisionVerifier === true && modelName === 'gpt-6-luna';
   const plannerEffort = options.features?.fastFirstPlan && !repairing ? 'none' : reasoningEffort;
-  const create = (effort: string) => createChatModel(apiKey, modelName, effort, options.onModelUsage, options.openaiFetch);
+  const create = (effort: string) => createChatModel(apiKey, modelName, effort, options);
   const verifier = create(reasoningEffort);
   const plannerModel = plannerEffort === reasoningEffort ? verifier : create(plannerEffort);
   const planner = compactSteps
@@ -69,14 +70,14 @@ export function createPlanModels(
   const traceOptions = compactSteps || options.features?.fastFirstPlan
     ? { compactSteps, reasoningEffort: plannerEffort }
     : {};
-  return { planner, verifier, compactSteps, traceOptions };
+  return { planner, verifier, compactSteps, decisions, traceOptions };
 }
 
 // Only veto a conflicting model result for an entire, explicit numeric offset.
 // A reference timestamp, a clock, a timezone or any other modifier changes the contract.
 export function validatePlanOffset(
   request: TemporalParseRequest, candidate: Candidate, trace: TemporalAgentTraceStep[],
-): string | undefined {
+): { matched: true } | { matched: false; reason: string } | undefined {
   const match = /^(in\s+)?(\d+)\s+(minute|hour|day|week|month|year)s?(?:\s+(ago|from\s+now))?$/i.exec(request.text.trim());
   if (!match || Boolean(match[1]) === Boolean(match[4])) return;
   const unit = match[3]!.toLowerCase();
@@ -97,11 +98,12 @@ export function validatePlanOffset(
           : { elapsedSecondsFromReference: (actual.epochMilliseconds - reference.epochMilliseconds) / 1000 }),
       },
     });
-    if (matched) return;
+    if (matched) return { matched: true };
   } catch {
-    return 'The requested offset is outside the supported calendar range.';
+    return { matched: false, reason: 'The requested offset is outside the supported calendar range.' };
   }
-  return calendar
+  const reason = calendar
     ? 'Use the signed calendar offset from today at local noon. A whole calendar offset without a clock must use local noon.'
     : 'Apply the signed elapsed duration to the reference instant, preserving all smaller clock units.';
+  return { matched: false, reason };
 }
