@@ -125,6 +125,8 @@ export async function checkSignedReferenceShifts() {
     [reference, ' + 1 hour', { hours: 0 }],
     [reference, ' + 1 hour and 10 minutes', { hours: 1 }],
     [reference, ' + 1 hour earlier', { hours: -1 }],
+    [reference, ' - go forward one hour', { hours: 1 }],
+    [reference, ' - about one hour later', { hours: 1 }],
     [reference, ' + 1.5 hours', { hours: 1 }],
     [reference, ' - 30 minutes', { minutes: 30 }],
     ['<t:59:F>', ' - 1 minute', { minutes: -1 }],
@@ -134,6 +136,15 @@ export async function checkSignedReferenceShifts() {
     const result = await executeModelReferenceShift(text, anchor, delta);
     assert.equal(result.status, 'failed', text);
     assert.equal(result.epoch, undefined, text);
+  }
+
+  // A dash followed by a relative endpoint denotes a range, never a forward instant.
+  for (const text of [`${reference} - 1 hour later`, `  ${reference} - 1 hour later  `]) {
+    const instant = await executeModelReferenceShift(text, reference, { hours: 1 });
+    assert.equal(instant.status, 'failed', text);
+    const range = await executeModelReferenceRangeShift(text, reference, reference, 'end', { hours: 1 });
+    assert.equal(range.range?.start.epoch, 1798794000, text);
+    assert.equal(range.range?.end.epoch, 1798797600, text);
   }
 }
 

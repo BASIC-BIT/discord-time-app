@@ -3,7 +3,8 @@ import { rangesOverlap } from './clock-mentions';
 
 export const DISCORD_SHIFT_DIRECTION_SOURCE = String.raw`(?:later|after|afetr|ltaer|latre|laetr|ater|earlier|before|ebefore|befoer|eariler|befor|ealier)`;
 
-export function discordReferenceRequestsRange(text: string, reference: string): boolean {
+export function discordReferenceRequestsRange(originalText: string, reference: string): boolean {
+  const text = originalText.trim();
   let residue = text.replace(reference, ' ');
   const amount = String.raw`(?:a|an|${DISCORD_TIMESTAMP_AMOUNT_SOURCE})`;
   const clock = String.raw`(?:(?:0?[1-9]|1[0-2])(?:[:.][0-5]\d)?(?:\s*[ap](?:\.?m\.?)?)?|(?:0?[1-9]|1[0-2])[0-5]\d|(?:[01]?\d|2[0-3])[:.][0-5]\d|(?:0?[1-9]|1[0-2])\s+o['’]clock\b|midnight\b|noon\b)`;
@@ -26,7 +27,8 @@ export function discordReferenceRequestsRange(text: string, reference: string): 
 export const DISCORD_SHIFT_DELTA_KEYS = ['years', 'months', 'weeks', 'days', 'hours', 'minutes'] as const;
 export type DiscordShiftDeltaKey = typeof DISCORD_SHIFT_DELTA_KEYS[number];
 
-export function requestedDiscordRangeArithmeticEndpoint(text: string): 'start' | 'end' | undefined {
+export function requestedDiscordRangeArithmeticEndpoint(originalText: string): 'start' | 'end' | undefined {
+  const text = originalText.trim();
   const targets = new Set<'start' | 'end'>();
   const reference = String.raw`<t:\d+(?::[tTdDfFR])?>`;
   const separator = String.raw`(?:[-\u2013\u2014]|to\b|through\b|thru\b|until\b|til\b|till\b)`;
@@ -120,9 +122,12 @@ export function expectedDiscordReferenceShift(
     return delta;
   }
 
-  const delta = expectedWordedReferenceShift(originalText, references);
-  // A leading plus cannot be discarded as punctuation in "+ 1 hour earlier".
-  if (suffix.startsWith('+') && delta && DISCORD_SHIFT_DELTA_KEYS.some(key => delta[key] < 0)) return undefined;
+  const delta = expectedWordedReferenceShift(text, references);
+  if (!delta) return undefined;
+  // A dash in a range separates endpoints. Otherwise the sign and the words must agree.
+  if (suffix.startsWith('+') && DISCORD_SHIFT_DELTA_KEYS.some(key => delta[key] < 0)) return undefined;
+  if (suffix.startsWith('-') && anchor && !discordReferenceRequestsRange(text, anchor)
+    && DISCORD_SHIFT_DELTA_KEYS.some(key => delta[key] > 0)) return undefined;
   return delta;
 }
 

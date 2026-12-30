@@ -128,7 +128,7 @@ it.each([0, 450, 700, 1400])('counts a %i ms local attempt toward the full secon
   expect(fake.hosted).toHaveBeenCalledOnce();
 });
 
-it('keeps the selected format when WebKit replays picker motion after Escape', async () => {
+it('ignores buffered movement on first mount and stationary picker motion after Escape', async () => {
   fake.parse.mockResolvedValueOnce({
     epoch: 1780000000, method: 'deterministic', confidence: 1, suggestedFormatIndex: 6,
     debug: { serverValidated: true },
@@ -138,12 +138,16 @@ it('keeps the selected format when WebKit replays picker motion after Escape', a
   await act(async () => vi.advanceTimersByTimeAsync(500));
   const selected = () => container.querySelector('.row.selected .format-code')?.textContent;
   expect(selected()).toBe('<t:1780000000:R>');
-  await act(async () => container.querySelector<HTMLButtonElement>('.calendar-button')!.click());
-  const move = (selector: string, screenX: number, movementX: number) => act(async () => {
+  const move = (selector: string, screenX: number, movementX: number, timeStamp = performance.now()) => act(async () => {
     const event = new MouseEvent('mousemove', { bubbles: true, screenX, screenY: 211 });
-    Object.defineProperties(event, { movementX: { value: movementX }, movementY: { value: 0 } });
+    Object.defineProperties(event, {
+      movementX: { value: movementX }, movementY: { value: 0 }, timeStamp: { value: timeStamp },
+    });
     container.querySelector(selector)!.dispatchEvent(event);
   });
+  await move('.row .preview', 470, 15, 1);
+  expect(selected()).toBe('<t:1780000000:R>');
+  await act(async () => container.querySelector<HTMLButtonElement>('.calendar-button')!.click());
   await move('#manual-date', 440, 0);
   await act(async () => {
     container.querySelector('#manual-date')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

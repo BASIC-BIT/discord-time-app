@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Holidays from 'date-holidays';
+import { data as holidayData } from 'date-holidays/data';
 import { parseTemporalExpression } from '../src/temporal';
 import { candidateFromProposal, parseCalendarContext } from '../src/temporal/deterministic';
 import { holidayCountryFromContext } from '../src/temporal/deterministic/holidays';
@@ -30,6 +31,18 @@ test('holiday country lookup agrees with the library across all supported timezo
   assert.equal(holidayCountryFromContext({ ...context, country: 'gb' }), 'GB');
   assert.equal(holidayCountryFromContext({ ...context, locale: 'en-GB' }), 'US');
   assert.equal(holidayCountryFromContext({ ...context, timeZone: '+02:00' }), null);
+});
+
+test('holiday lookup falls back to the public API when published zones are missing', t => {
+  const us = holidayData.holidays?.US;
+  assert.ok(us);
+  const zones = us.zones;
+  t.after(() => { Reflect.set(us, 'zones', zones); });
+  Reflect.deleteProperty(us, 'zones');
+  const lookup = t.mock.method(Holidays.prototype, 'getTimezones', () => ['America/New_York']);
+  const context = { referenceInstant: input.referenceInstant, timeZone: 'America/New_York', locale: 'en-US' };
+  assert.equal(holidayCountryFromContext(context), 'US');
+  assert.equal(lookup.mock.callCount(), 1);
 });
 
 function providerReply(value: unknown) {

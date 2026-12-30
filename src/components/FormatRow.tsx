@@ -19,6 +19,7 @@ export function FormatRow({
   isSelected, isTentative = false, onCopyAndClose, onMouseEnter,
 }: FormatRowProps) {
   const [copying, setCopying] = useState(false);
+  const [mountedAt] = useState(() => performance.now());
 
   const handleClick = async () => {
     if (copying) return; // Prevent double-clicks
@@ -33,7 +34,6 @@ export function FormatRow({
     }
   };
 
-  // The overlay tracks screen coordinates across editor and result mounts.
   return (
     <div
       className={`row ${isSelected ? 'selected' : ''} ${isTentative ? 'tentative' : ''} ${copying ? 'copying' : ''}`}
@@ -48,7 +48,10 @@ export function FormatRow({
         }
       }}
       onClick={handleClick}
-      onMouseMove={onMouseEnter}
+      onMouseMove={event => {
+        // A buffered move may predate the row even before the overlay knows the pointer position.
+        if (event.timeStamp >= mountedAt) onMouseEnter();
+      }}
       style={{ cursor: 'pointer' }}
     >
       <div className="row-content">

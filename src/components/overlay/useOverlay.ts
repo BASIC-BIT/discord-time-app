@@ -34,7 +34,7 @@ import { useOverlayWindow } from './window';
 const LOCAL_FALLBACK_CONFIDENCE = 0.65;
 
 interface AppSettings {
-  use_llm_parsing?: boolean;
+  use_llm_parsing: boolean;
   auto_load_clipboard: boolean;
   deterministic_preflight: boolean;
   discord_reference_routing: boolean;

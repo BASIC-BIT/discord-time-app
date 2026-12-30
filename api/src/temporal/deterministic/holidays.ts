@@ -194,9 +194,19 @@ function countryFromTimeZone(timeZone: string): string | null {
 }
 
 function countryHasTimeZone(country: string, timeZone: string): boolean {
-  // Read the same zone lists as getTimezones() without constructing every country's holiday rules.
-  const zones = holidayData.holidays[country]?.zones;
-  return zones !== undefined && candidateHolidayTimeZones(timeZone).some((candidate) => zones.includes(candidate));
+  const zones = holidayTimeZones(country);
+  return candidateHolidayTimeZones(timeZone).some((candidate) => zones.includes(candidate));
+}
+
+function holidayTimeZones(country: string): readonly string[] {
+  // Avoid constructing every country's holiday rules while the published data matches the API.
+  const zones = holidayData.holidays?.[country]?.zones;
+  if (Array.isArray(zones) && zones.every(zone => typeof zone === 'string')) return zones;
+  try {
+    return new Holidays(country).getTimezones() ?? [];
+  } catch {
+    return [];
+  }
 }
 
 function candidateHolidayTimeZones(timeZone: string): string[] {
