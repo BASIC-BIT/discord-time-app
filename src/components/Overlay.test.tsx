@@ -80,6 +80,37 @@ it.each([0, 450, 700, 1400])('counts a %i ms local attempt toward the full secon
   expect(fake.hosted).toHaveBeenCalledOnce();
 });
 
+it('keeps the selected format when WebKit replays picker motion after Escape', async () => {
+  fake.parse.mockResolvedValueOnce({
+    epoch: 1780000000, method: 'deterministic', confidence: 1, suggestedFormatIndex: 6,
+    debug: { serverValidated: true },
+  });
+  const { type } = await renderOverlay();
+  await type('<t:1780000000:R>');
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  const selected = () => container.querySelector('.row.selected .format-code')?.textContent;
+  expect(selected()).toBe('<t:1780000000:R>');
+  await act(async () => container.querySelector<HTMLButtonElement>('.calendar-button')!.click());
+  const move = (selector: string, screenX: number, movementX: number) => act(async () => {
+    const event = new MouseEvent('mousemove', { bubbles: true, screenX, screenY: 211 });
+    Object.defineProperties(event, { movementX: { value: movementX }, movementY: { value: 0 } });
+    container.querySelector(selector)!.dispatchEvent(event);
+  });
+  await move('#manual-date', 440, 0);
+  await act(async () => {
+    container.querySelector('#manual-date')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  await move('.row .preview', 440, -200);
+  expect(selected()).toBe('<t:1780000000:R>');
+  // WebKit reports a zero-delta layout event before the real move at the same position.
+  await move('.row .preview', 441, 0);
+  expect(selected()).toBe('<t:1780000000:R>');
+  await move('.row .preview', 441, 1);
+  expect(selected()).toBe('<t:1780000000:d>');
+  await move('.row:nth-child(2) .preview', 442, 1);
+  expect(selected()).toBe('<t:1780000000:D>');
+});
+
 it('shows fallback progress through a slow request and removes warmup messaging after success', async () => {
   let complete!: (value: unknown) => void;
   fake.hosted.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
