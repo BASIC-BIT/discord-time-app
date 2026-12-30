@@ -20,6 +20,14 @@ const FinalValidationSchema = z.object({
   missingOrContradictedSignals: z.array(z.string()).default([]),
 });
 
+// Structured output follows field order. Choose the verdict after comparing the facts.
+const EvidenceFirstSchema = z.object({
+  reason: FinalValidationSchema.shape.reason,
+  missingOrContradictedSignals: FinalValidationSchema.shape.missingOrContradictedSignals,
+  confidence: FinalValidationSchema.shape.confidence,
+  accepted: FinalValidationSchema.shape.accepted,
+});
+
 export function onlyFinalizableCandidate(enrichedCandidates: Map<string, EnrichedCandidate>): EnrichedCandidate | null {
   const finalizable = [...enrichedCandidates.values()].filter((candidate) => candidate.finalizable);
   return finalizable.length === 1 ? finalizable[0]! : null;
@@ -127,6 +135,7 @@ export async function validateFinalAnswer(
   callbacks: BaseCallbackHandler[] | undefined,
   signal?: AbortSignal,
   onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void,
+  evidenceFirst = false,
 ): Promise<TemporalFinalValidation> {
   const referenceLocal = Temporal.Instant.from(request.calendarContext.referenceInstant)
     .toZonedDateTimeISO(finalized.candidate.timeZone);
@@ -135,7 +144,12 @@ export async function validateFinalAnswer(
   const referenceDate = referenceLocal.toPlainDate();
   const candidateDate = candidateLocal.toPlainDate();
   const calendarDayOffsetFromReference = referenceDate.until(candidateDate, { largestUnit: 'day' }).days;
-  const validator = model.withStructuredOutput(FinalValidationSchema, { includeRaw: true });
+  const validator = model.withStructuredOutput(evidenceFirst ? EvidenceFirstSchema : FinalValidationSchema, { includeRaw: true });
+  const verdictRule = evidenceFirst
+    ? `
+- A Discord timestamp can supply an anchor for a requested edit. A new clock on the referenced day replaces the old clock. Check the date, timezone, requested shifts and new clock. Reject unrequested changes or unresolved clock ambiguity.
+- Summarize the comparison in one short sentence. List any specific missing or conflicting signals. The final verdict must agree with that evidence.`
+    : '';
   const { parsed: result, raw } = await validator.invoke([
     new SystemMessage(`You are an independent final validation pass for a temporal parser.
 
@@ -158,7 +172,7 @@ Validation rules:
 - Validate the interpreted meaning, including supported typo corrections, rather than demanding literal preservation of every misspelled character. A contextual spelling correction with no competing temporal meaning is allowed when the rationale explains it. Conflicting AM/PM letters or competing date meanings still require alternatives; a correction cannot discard those meanings. Reject unresolved trailing tokens that materially affect the timestamp.
 - A top-level next-weekday request, including corrected spelling or shorthand, requires clarification between materially different weekday conventions unless the input explicitly selects upcoming, this week, or the week after. A correct weekday alone does not resolve that ambiguity. A next-weekday phrase used only as an internal anchor inside an offset follows the standalone anchor resolver convention instead. Verify the outer offset from that anchor; accepting an opaque compound query is not proof that it used the same week.
 - Do not reject solely because leetspeak is obfuscated. If the input uses a leet/l33t/133t time phrase and the agent explicitly interprets it as the cultural clock phrase 13:37, treat that interpretation as supported.
-- Do not return a corrected timestamp; only accept or reject this exact candidate.`),
+- Do not return a corrected timestamp; only accept or reject this exact candidate.${verdictRule}`),
     new HumanMessage(JSON.stringify({
       originalText: request.text,
       calendarContext: request.calendarContext,

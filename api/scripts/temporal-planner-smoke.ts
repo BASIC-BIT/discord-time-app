@@ -47,12 +47,14 @@ test('the shorter Luna plan preserves all operations, independent verification a
       efforts.push(request.reasoning.effort);
       const fields = request.text.format.schema.properties;
       if (fields.accepted) {
+        assert.deepEqual(Object.keys(fields), ['reason', 'missingOrContradictedSignals', 'confidence', 'accepted']);
         phases.push('verify');
         const accepted = phases.length === 4;
         return providerReply({ accepted, confidence: 1, reason: 'Fixture verdict',
           missingOrContradictedSignals: accepted ? [] : ['Check the shift again'] });
       }
       phases.push('plan');
+      assert.deepEqual(Object.keys(fields.plans.items.properties).slice(-4), ['steps', 'finalStep', 'startStep', 'endStep']);
       const variants = fields.plans.items.properties.steps.items.anyOf;
       assert.ok(Array.isArray(variants));
       const operations = variants.flatMap(variant => variant.properties.operation.enum);
@@ -74,6 +76,27 @@ test('the shorter Luna plan preserves all operations, independent verification a
   assert.equal(result.debug?.outputTokens, 20);
   assert.equal(result.debug?.featureFlags?.compactPlanSteps, true);
   assert.equal(result.debug?.featureFlags?.fastFirstPlan, true);
+});
+
+test('the verifier can still veto a compact plan without offering a correction', async () => {
+  const phases: string[] = [];
+  const result = await parseTemporalExpression({
+    ...input, features: { ...input.features, compactPlanSteps: true },
+    openaiFetch: async (_, init) => {
+      const request = JSON.parse(String(init?.body));
+      if (!request.text.format.schema.properties.accepted) {
+        phases.push('plan');
+        return providerReply(plan);
+      }
+      phases.push('verify');
+      return providerReply({ reason: 'Unclear interpretation', missingOrContradictedSignals: [],
+        confidence: 1, accepted: false });
+    },
+  });
+  assert.deepEqual(phases, ['plan', 'verify']);
+  assert.equal(result.status, 'needs_clarification');
+  assert.equal(result.epoch, undefined);
+  assert.equal(result.validation.passed, false);
 });
 
 test('the full plan remains available without the shorter plan flags', async () => {
@@ -116,6 +139,39 @@ test('a wrong calendar clock is rejected before verification and its repair is i
   assert.deepEqual(phases, ['plan', 'repair', 'verify']);
   assert.equal(result.epoch, 1811174400);
   assert.equal(result.debug?.modelCalls, 3);
+});
+
+function overnightPlan(endHour: number) {
+  const clock = (hour: number) => ({ ...common, operation: 'combine_date_time', baseStep: 0,
+    time: { hour, minute: 0 }, timeStep: null });
+  const overnight = {
+    ...plan.plans[0], kind: 'time_range', presentationFormat: null, label: 'Overnight', rationale: 'End the next morning.',
+    finalStep: null, startStep: 1, endStep: 3,
+    steps: [
+      { ...common, operation: 'resolve_weekday_anchor', weekday: 'friday', weekdayAnchor: 'upcoming', precision: 'date' },
+      clock(23), clock(endHour),
+      { ...common, operation: 'shift_datetime', baseStep: 2, time: null, timeStep: null,
+        delta: { years: null, months: null, weeks: null, days: 1, hours: null, minutes: null } },
+    ],
+  };
+  return parseTemporalExpression({
+    ...input, text: 'Friday 11pm-1am', referenceInstant: '2026-05-24T12:00:00Z', timeZone: 'America/New_York',
+    features: { ...input.features, compactPlanSteps: true },
+    openaiFetch: async () => providerReply({ ...plan, plans: [overnight] }),
+  });
+}
+
+test('range validation keeps the original meridiem when the planner emits a literal 24-hour clock', async () => {
+  const result = await overnightPlan(1);
+  assert.equal(result.range?.start.canonical.isoInstant, '2026-05-30T03:00:00Z');
+  assert.equal(result.range?.end.canonical.isoInstant, '2026-05-30T05:00:00Z');
+  assert.equal(result.debug?.modelCalls, 1);
+});
+
+test('range validation rejects an afternoon substituted for the requested morning', async () => {
+  const result = await overnightPlan(13);
+  assert.notEqual(result.status, 'resolved');
+  assert.equal(result.range, undefined);
 });
 
 test('numeric offset checks distinguish elapsed time and calendar noon across the DST change', () => {

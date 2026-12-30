@@ -36,10 +36,16 @@ const fullPlannerSchema = TemporalPlanPlannerSchema.extend({
   plans: z.array(plan).max(TEMPORAL_PLAN_MAX_PLANS),
 });
 
+// Emit the steps before choosing their zero-based indices. In particular, the planner
+// must be able to see both ends of a range before it identifies the endpoint steps.
+const compactPlan = plan.omit({ finalStep: true, startStep: true, endStep: true }).extend({
+  steps: z.array(step).min(1).max(TEMPORAL_PLAN_MAX_STEPS),
+  finalStep: plan.shape.finalStep,
+  startStep: plan.shape.startStep,
+  endStep: plan.shape.endStep,
+});
 const compactPlannerSchema = TemporalPlanPlannerSchema.extend({
-  plans: z.array(plan.extend({
-    steps: z.array(step).min(1).max(TEMPORAL_PLAN_MAX_STEPS),
-  })).max(TEMPORAL_PLAN_MAX_PLANS),
+  plans: z.array(compactPlan).max(TEMPORAL_PLAN_MAX_PLANS),
 });
 
 export function createPlanModels(

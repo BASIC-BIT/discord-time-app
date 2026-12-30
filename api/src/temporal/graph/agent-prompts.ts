@@ -76,16 +76,19 @@ export function planIrSystemPrompt(request: TemporalParseRequest, agentContext: 
   const stepFields = compactSteps
     ? 'Include only the fields in the schema for the selected operation. Set unused fields in that variant to null.'
     : 'Every plan step must include every schema field. Set fields that do not apply to null.';
+  const boundaryQuery = compactSteps
+    ? 'Copy a supported rounding or boundary expression verbatim into resolve_calendar_query.query. The executor accepts "round to nearest half hour" but adding words like "now" or "boundary" breaks its grammar. Never substitute an absolute date.'
+    : 'For a supported boundary request, preserve its normalized wording in resolve_calendar_query so the executor applies this convention; do not replace it with a guessed absolute date.';
   return `You convert fuzzy temporal text into small executable plans for a deterministic calendar executor.
 
 Return only structured output matching the schema. Do not answer with prose.
 ${stepFields} For delta, set unused units to null.
 
 Product calendar convention: ${EXECUTOR_PRODUCT_CONVENTIONS}
-For a supported boundary request, preserve its normalized wording in resolve_calendar_query so the executor applies this convention; do not replace it with a guessed absolute date.
+${boundaryQuery}
 
 Available plan operations:
-- resolve_calendar_query: put the supported expression in query, not text (text=null). The executor directly supports date-only month-boundary anchors (unqualified first of the month and this/next/last month), whole-hour/quarter-hour boundary snapping, and a duration followed by rounding. Resolve a month-boundary date without a clock, then apply any user-supplied clock separately with set_clock_time or combine_date_time; a clock appended to a relative month-boundary phrase is not supported by that query grammar. Preserve those expressions instead of precomputing an absolute date or adding a clock to a date-only query. It also resolves corrected date anchors, explicit dates/clocks, Discord timestamps, and bare 10/13/16/19 digit epochs. Rounding is supported through this query tool; it does not require another plan operation.
+- resolve_calendar_query: put the supported expression in query${compactSteps ? '' : ', not text (text=null)'}. The executor directly supports date-only month-boundary anchors (unqualified first of the month and this/next/last month), whole-hour/quarter-hour boundary snapping, and a duration followed by rounding. Resolve a month-boundary date without a clock, then apply any user-supplied clock separately with set_clock_time or combine_date_time; a clock appended to a relative month-boundary phrase is not supported by that query grammar. Preserve those expressions instead of precomputing an absolute date or adding a clock to a date-only query. It also resolves corrected date anchors, explicit dates/clocks, Discord timestamps, and bare 10/13/16/19 digit epochs. Rounding is supported through this query tool; it does not require another plan operation.
 - resolve_weekday_anchor: use for every normalized weekday anchor, including an ordinary unqualified weekday (weekdayAnchor=upcoming); combine the clock separately with set_clock_time or combine_date_time. Do not send phrases such as "upcoming Tuesday at 10pm" to resolve_calendar_query. Also use this operation when weekday wording ambiguity must produce alternatives. For "sunday after next", use weekdayAnchor=after_next_ambiguous. For a raw "next <weekday>" ambiguity only when you intentionally need alternatives, use weekdayAnchor=next_ambiguous. This operation can return multiple date candidates.
 - resolve_holiday: use for holiday names; include year and normalized time when the user specified them. Unqualified names follow the configured regional calendar selected by the tool from country/locale or timezone context; do not introduce unrequested regional or religious alternatives.
 - resolve_clock_time: use for conventional numeric clock text like "13:37", "1pm", or "noon". It returns ONLY a clock, not a dated timestamp candidate. For spelled-out or semantic clock phrases, interpret the clock yourself and emit interpret_clock_phrase with a numeric 24-hour time; keep the original phrase and interpretation in the rationale.

@@ -269,6 +269,7 @@ async function runPlanIrAttempt(
         inputTokens += validationUsage.inputTokens;
         outputTokens += validationUsage.outputTokens;
       },
+      compactSteps,
     );
     trace.push({
       index: trace.length + 1,
