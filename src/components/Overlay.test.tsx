@@ -30,7 +30,7 @@ beforeEach(() => {
   vi.clearAllMocks(); fake.eligible = true; fake.developer = true;
   fake.authStatus.mockResolvedValue({ phase: 'signed_in' });
   fake.endpointStatus.mockResolvedValue({ warmupEnabled: true, state: 'warming' });
-  vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: false });
+  vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: false, use_llm_parsing: true });
   vi.mocked(readText).mockResolvedValue('');
   vi.useFakeTimers(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
@@ -64,6 +64,20 @@ it('warms the relay only on a real open with cloud parsing enabled, without awai
   vi.mocked(invoke).mockRejectedValue(new Error('settings unavailable'));
   await renderOverlay(3);
   expect(fake.prewarm).toHaveBeenCalledOnce();
+});
+
+it('keeps the relay idle if settings lack a cloud preference or an earlier open resolves late', async () => {
+  let finish!: (settings: unknown) => void;
+  vi.mocked(invoke).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await renderOverlay(1);
+  vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: false });
+  const { type } = await renderOverlay(2);
+  await act(async () => finish({ use_llm_parsing: true }));
+  await type('easter');
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(fake.parse).toHaveBeenCalledOnce();
+  expect(fake.prewarm).not.toHaveBeenCalled();
+  expect(fake.hosted).not.toHaveBeenCalled();
 });
 
 it.each([0, 450, 700, 1400])('counts a %i ms local attempt toward the full second of idle input', async localMs => {
@@ -210,7 +224,7 @@ it('does not read the clipboard when its saved preference cannot be loaded', asy
   expect(readText).not.toHaveBeenCalled();
 });
 it('requires an explicit action before sending auto-loaded clipboard text to the relay', async () => {
-  vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: true });
+  vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: true, use_llm_parsing: true });
   vi.mocked(readText).mockResolvedValue('Synthetic clipboard prose');
   fake.hosted.mockResolvedValue({ epoch: 1795125600, method: 'agent+plan', confidence: 1, suggestedFormatIndex: 0, debug: { serverValidated: true } });
   await renderOverlay();

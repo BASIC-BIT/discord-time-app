@@ -139,7 +139,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
     setUseLlmParsing(false);
     const settingsPromise = invoke<AppSettings>('get_settings').then(settings => {
       if (!disposed) {
-        const enabled = settings.use_llm_parsing !== false;
+        const enabled = settings.use_llm_parsing === true;
         setUseLlmParsing(enabled);
         // Token zero is the initial hidden webview, before the first show-overlay-view event.
         if (openToken > 0 && enabled) void prewarmHostedParser();
