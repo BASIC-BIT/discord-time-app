@@ -1,5 +1,6 @@
 import { classifyDiscordTimestampInput } from '@hammer-overlay/discord-timestamp-routing';
 import { TEMPORAL_PLAN_MAX_PLANS } from '../plan-ir';
+import { resolveTimeZone } from '../timezones';
 import type { TemporalParseRequest, TemporalAgentContext } from '../types';
 
 export const EXECUTOR_PRODUCT_CONVENTIONS = [
@@ -69,17 +70,25 @@ export function userPrompt(request: TemporalParseRequest): string {
   return `Resolve this time expression into one timestamp: ${request.text}`;
 }
 
-export function planIrSystemPrompt(request: TemporalParseRequest, agentContext: TemporalAgentContext): string {
+export function planIrSystemPrompt(request: TemporalParseRequest, agentContext: TemporalAgentContext, compactSteps = false): string {
+  const zone = compactSteps ? resolveTimeZone(request) : undefined;
+  const resolvedZone = zone?.status === 'resolved' ? zone.candidates[0] : undefined;
+  const stepFields = compactSteps
+    ? 'Include only fields for the selected operation. Set unused nullable fields to null. Keep each explanation brief. When combining a date and a known numeric clock, prefer a single combine_date_time step with a literal time after the date step. A date and a separate clock alone are incomplete.'
+    : 'Every plan step must include every schema field. Set fields that do not apply to null.';
+  const boundaryQuery = compactSteps
+    ? 'Copy a supported rounding or boundary expression verbatim into resolve_calendar_query.query. The executor accepts "round to nearest half hour" but adding words like "now" or "boundary" breaks its grammar. Never substitute an absolute date.'
+    : 'For a supported boundary request, preserve its normalized wording in resolve_calendar_query so the executor applies this convention; do not replace it with a guessed absolute date.';
   return `You convert fuzzy temporal text into small executable plans for a deterministic calendar executor.
 
 Return only structured output matching the schema. Do not answer with prose.
-Every plan step must include every schema field. Set fields that do not apply to null. For delta, set unused units to null.
+${stepFields} For delta, set unused units to null.
 
 Product calendar convention: ${EXECUTOR_PRODUCT_CONVENTIONS}
-For a supported boundary request, preserve its normalized wording in resolve_calendar_query so the executor applies this convention; do not replace it with a guessed absolute date.
+${boundaryQuery}
 
 Available plan operations:
-- resolve_calendar_query: put the supported expression in query, not text (text=null). The executor directly supports date-only month-boundary anchors (unqualified first of the month and this/next/last month), whole-hour/quarter-hour boundary snapping, and a duration followed by rounding. Resolve a month-boundary date without a clock, then apply any user-supplied clock separately with set_clock_time or combine_date_time; a clock appended to a relative month-boundary phrase is not supported by that query grammar. Preserve those expressions instead of precomputing an absolute date or adding a clock to a date-only query. It also resolves corrected date anchors, explicit dates/clocks, Discord timestamps, and bare 10/13/16/19 digit epochs. Rounding is supported through this query tool; it does not require another plan operation.
+- resolve_calendar_query: put the supported expression in query${compactSteps ? '' : ', not text (text=null)'}. The executor directly supports date-only month-boundary anchors (unqualified first of the month and this/next/last month), whole-hour/quarter-hour boundary snapping, and a duration followed by rounding. Resolve a month-boundary date without a clock, then apply any user-supplied clock separately with set_clock_time or combine_date_time; a clock appended to a relative month-boundary phrase is not supported by that query grammar. Preserve those expressions instead of precomputing an absolute date or adding a clock to a date-only query. It also resolves corrected date anchors, explicit dates/clocks, Discord timestamps, and bare 10/13/16/19 digit epochs. Rounding is supported through this query tool; it does not require another plan operation.
 - resolve_weekday_anchor: use for every normalized weekday anchor, including an ordinary unqualified weekday (weekdayAnchor=upcoming); combine the clock separately with set_clock_time or combine_date_time. Do not send phrases such as "upcoming Tuesday at 10pm" to resolve_calendar_query. Also use this operation when weekday wording ambiguity must produce alternatives. For "sunday after next", use weekdayAnchor=after_next_ambiguous. For a raw "next <weekday>" ambiguity only when you intentionally need alternatives, use weekdayAnchor=next_ambiguous. This operation can return multiple date candidates.
 - resolve_holiday: use for holiday names; include year and normalized time when the user specified them. Unqualified names follow the configured regional calendar selected by the tool from country/locale or timezone context; do not introduce unrequested regional or religious alternatives.
 - resolve_clock_time: use for conventional numeric clock text like "13:37", "1pm", or "noon". It returns ONLY a clock, not a dated timestamp candidate. For spelled-out or semantic clock phrases, interpret the clock yourself and emit interpret_clock_phrase with a numeric 24-hour time; keep the original phrase and interpretation in the rationale.
@@ -87,7 +96,7 @@ Available plan operations:
 - resolve_timezone: use for explicit timezone text. Reference it from date/time operations with timeZoneStep, or put exact IANA/fixed-offset text directly in timeZone.
 - interpret_clock_phrase: use when the clock phrase is semantic/fuzzy rather than conventional syntax, such as "leet time" or "133t time". You must set time to the interpreted 24-hour clock. It returns ONLY a clock, not a dated timestamp candidate.
 - shift_datetime: apply calendar arithmetic to a prior candidate step. Use baseStep for the anchor. Delta fields are signed: use negative values for past offsets and positive values for future offsets. Use time or timeStep when the final clock is known.
-- Set either timeStep or a literal time, never both. When combining a resolved clock dependency, set timeStep to its index and time=null. Never fill unused time fields with 00:00; that is an actual midnight override, not a placeholder.
+- Set either timeStep or a literal time, never both. When combining a resolved clock dependency, set timeStep to its index${compactSteps ? '. For a shift without a replacement clock, use timeStep=null' : ' and time=null'}. Never fill unused time fields with 00:00; that is an actual midnight override, not a placeholder.
 - set_clock_time: apply a normalized clock time to a prior candidate step.
 - combine_date_time: same semantics as set_clock_time, preferred when combining a date anchor or weekday-anchor candidate set with a separate clock step.
 - A date step can contain multiple candidates and a clock step can contain options. combine_date_time produces their combinations, so preserve independent date and clock ambiguities together rather than selecting one dimension first.
@@ -101,7 +110,7 @@ Planning rules:
 - For nested semantic offsets outside the explicit month-boundary and boundary-snapping grammars, decompose the phrase into an anchor and shift_datetime operations. Normalize only the anchor words, then express each outer offset separately; do not pass an opaque nested offset sentence to resolve_calendar_query.
 - Set presentationFormat to null for ordinary non-Discord expressions without an explicit presentation request, so the application applies its existing default format. Choose a non-null format when transforming a Discord reference or when the user explicitly requests a display style.
 - A relative duration followed by "on the hour" has both operations: shift by that duration, then round up to the next whole-hour boundary if smaller units remain. Do not ask the user to choose between the explicitly requested duration and boundary. Without a boundary qualifier, preserve smaller units.
-- Product calendar conventions: date-only requests and whole-calendar-unit offsets (days/weeks/months/years without a supplied clock) use local noon. Resolve a date anchor such as today for those offsets; use now as an instant anchor for hour/minute offsets that must preserve the current clock.
+- Product calendar conventions: date-only requests and whole-calendar-unit offsets (days/weeks/months/years without a supplied clock) use local noon. Resolve a date anchor such as today for those offsets; use now as an instant anchor for hour/minute offsets that must preserve the current clock.${compactSteps ? ' Even for "from now" and "ago", use today for calendar units. An explicit timestamp anchor keeps its own clock.' : ''}
 - Product shorthand vocabulary: tom, tmw, and tmrw mean tomorrow. An ordinary weekday abbreviation with a clear clock, such as tu with an explicit AM/PM time, uses the upcoming weekday. When a short date abbreviation is paired with conflicting clock meridiem letters, that combined shorthand is ambiguous even if the abbreviation alone usually names a weekday. Retain the full cross-product of the relative-day expansion (tomorrow), the current/upcoming weekday, and the following-week weekday, each paired with AM and PM. Do not prune a plausible date or meridiem by confidence or proximity. This can require six independent alternatives, which the schema supports. For non-reference clock ambiguity, keep separate explicit-clock plans as required above, rather than using the compact Discord-reference options contract. Populate every operation-required field in every alternative; one malformed alternative invalidates the complete clarification.
 - When independently labelled event times are given, return clarification with a candidate for each event unless the text explicitly asks for one event or a continuous start/end range. Do not rank distinct event times and finalize just one.
 - Discord presentation meanings: d=numeric date, D=long date, t=short time, T=time with seconds, f=short date and time, F=full date including weekday and time, R=relative time. A source F reference already includes weekday, date, and clock context: preserve F through shifts and clock replacement unless the user explicitly requests a different display style. choose f when a time-only source acquires a date through calendar composition.
@@ -140,7 +149,7 @@ Calendar context:
 ${JSON.stringify(request.calendarContext)}
 
 Factual context:
-${JSON.stringify(agentContext)}
+${JSON.stringify({ ...agentContext, resolvedZone })}
 
 Discord timestamp reference routing:
 ${JSON.stringify(classifyDiscordTimestampInput(request.text))}

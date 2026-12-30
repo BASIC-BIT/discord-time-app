@@ -5,6 +5,25 @@ import { ConvexError } from 'convex/values';
 import { TimeParserAPIError, type ParseResponse } from './api-client';
 import { isGuestInstallId } from '../../shared/guest-install-id';
 
+const WARMUP_INTERVAL_MS = 30_000;
+let lastWarmup = -Infinity;
+
+// Share the cooldown across overlay remounts. A slow or older relay must never block parsing.
+export async function prewarmHostedParser(): Promise<void> {
+  const now = performance.now();
+  if (!hostedConfigured || now - lastWarmup < WARMUP_INTERVAL_MS) return;
+  lastWarmup = now;
+  try {
+    const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL, {
+      logger: false,
+      fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(10_000) }),
+    });
+    await client.mutation(api.limits.prewarm, {});
+  } catch {
+    // Best effort. The actual fallback still checks availability, sign-in and quotas.
+  }
+}
+
 function getGuestInstallId(): string | undefined {
   try {
     const key = 'hammeroverlay-guest-install-id';
@@ -44,14 +63,9 @@ function guestInstall(enabled: boolean) {
   return installId;
 }
 
-async function requestHostedParse(client: ConvexHttpClient, args: HostedParseArgs, guest: boolean, signal: AbortSignal) {
-  let installId: string | undefined;
-  if (guest) {
-    // Check the rollout switch before sending any expression or install ID.
-    const enabled = await client.query(api.limits.guestFallbackEnabled, {});
-    checkCancelled(signal);
-    installId = guestInstall(enabled);
-  }
+async function requestHostedParse(session: Awaited<ReturnType<typeof prepareSession>>, args: HostedParseArgs, signal: AbortSignal) {
+  const { client, guest, enabled } = session;
+  const installId = guest ? guestInstall(enabled) : undefined;
   try {
     return await client.action(api.temporal.parse, installId ? { ...args, installId } : args);
   } catch (error) {
@@ -96,7 +110,7 @@ function verifiedParse(result: Awaited<ReturnType<typeof requestHostedParse>>, r
   };
 }
 
-export async function parseHostedTime(text: string, tz: string, now: string, requestId: string, signal: AbortSignal): Promise<ParseResponse | null> {
+async function refreshAccess(signal: AbortSignal) {
   checkCancelled(signal);
   if (!hostedConfigured) throw new TimeParserAPIError('Smart fallback is not configured in this build.', 503);
   const token = await getHostedAuthToken().catch(() => {
@@ -104,8 +118,38 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
     throw new TimeParserAPIError('Could not refresh smart parsing sign-in. Please sign in again.', 401, 'sign_in_required');
   });
   checkCancelled(signal);
-  const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL);
+  return { token };
+}
+
+// Only the token refresh overlaps a local parse. Its failure belongs to this
+// edit and can be discarded if no hosted request is needed.
+export function prepareHostedAccess(signal: AbortSignal) {
+  return refreshAccess(signal).catch((error: unknown) => ({ error }));
+}
+
+async function prepareSession(signal: AbortSignal, access: ReturnType<typeof prepareHostedAccess>) {
+  const session = await access;
+  checkCancelled(signal);
+  if ('error' in session) throw session.error;
+  const { token } = session;
+  const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL, {
+    fetch: (input, init) => fetch(input, { ...init, signal }),
+  });
   if (token) client.setAuth(token);
+  const enabled = token ? true : await client.query(api.limits.guestFallbackEnabled, {});
+  return { client, guest: !token, enabled };
+}
+
+// Check guest availability only after an eligible miss, during the idle wait.
+export function prepareHostedParse(signal: AbortSignal, access = prepareHostedAccess(signal)) {
+  return prepareSession(signal, access).catch((error: unknown) => ({ error }));
+}
+
+export async function parseHostedTime(
+  text: string, tz: string, now: string, requestId: string, signal: AbortSignal,
+  preparation = prepareHostedParse(signal),
+): Promise<ParseResponse | null> {
+  checkCancelled(signal);
   // shortcut: Convex actions cannot be cancelled by the client; discard stale results and bound server work.
   let onAbort: () => void = () => {};
   const aborted = new Promise<never>((_, reject) => {
@@ -115,12 +159,17 @@ export async function parseHostedTime(text: string, tz: string, now: string, req
   });
   const args = { text, tz, now, requestId };
   let result;
+  let guest = false;
   try {
-    result = await Promise.race([requestHostedParse(client, args, !token, signal), aborted]);
+    const session = await Promise.race([preparation, aborted]);
+    checkCancelled(signal);
+    if ('error' in session) throw session.error;
+    guest = session.guest;
+    result = await Promise.race([requestHostedParse(session, args, signal), aborted]);
   }
   catch (error) {
     if (error instanceof ConvexError && error.data && typeof error.data === 'object') {
-      const translated = hostedServiceError(error.data as { code?: string; message?: string }, !token);
+      const translated = hostedServiceError(error.data as { code?: string; message?: string }, guest);
       if (translated) throw translated;
     }
     throw error;

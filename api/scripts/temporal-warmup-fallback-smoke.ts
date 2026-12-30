@@ -442,6 +442,15 @@ async function main() {
     assert.ok(guardRepair.debug?.trace?.some(step => step.name === 'plan_ir_repair_requested'));
     assert.equal(guardRepair.debug?.modelCalls, 3);
 
+    const beforeSignedShift = llmCalls;
+    const signedShift = await parseTemporalExpression({
+      text: '<t:1785643200:t> + 1 hour', timeZone: 'America/Indianapolis', referenceInstant: '2026-11-18T12:00:00Z',
+      openaiApiKey: 'synthetic-test-key', openaiModel: 'test-llm',
+      features: { planIr: true, deterministicPreflight: false, discordReferenceRouting: true }, langfuse: { enabled: false },
+    });
+    assert.equal(signedShift.epoch, 1785646800);
+    assert.equal(signedShift.debug?.finalValidation?.accepted, true);
+    assert.equal(llmCalls - beforeSignedShift, 2, 'a correct signed shift needs one plan and one independent check');
   }
 
   async function checkTerminalResponses() {

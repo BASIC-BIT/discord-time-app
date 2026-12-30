@@ -16,7 +16,7 @@ export function Overlay(props: OverlayProps) {
   const { draft, inputText, overlayRef, textareaRef, handleKeyDown, handleInputChange, openEditor, applyManual, cancelEditor } = view;
   const tone = overlayTone(view);
   return (
-    <div ref={overlayRef} className={`overlay ${tone}`} onKeyDown={handleKeyDown} tabIndex={-1}>
+    <div ref={overlayRef} className={`overlay ${tone}`} onKeyDown={handleKeyDown} onMouseMoveCapture={view.trackPointer} tabIndex={-1}>
       <div className="input-section">
         <div className="input-controls">
           <textarea

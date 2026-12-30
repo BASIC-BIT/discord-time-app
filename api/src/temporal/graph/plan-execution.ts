@@ -2,7 +2,7 @@ import { classifyDiscordTimestampInput } from '@hammer-overlay/discord-timestamp
 import { Temporal } from '@js-temporal/polyfill';
 import { candidateToEpoch } from '../deterministic';
 import type { PlanPresentationFormat, RawTemporalPlanStep, TemporalPlan, TemporalPlanStep } from '../plan-ir';
-import type { TemporalToolImplementations } from '../tools';
+import { parseExplicitDatedTimeRangeParts } from './clock-mentions';
 import type { TemporalParseRequest, EnrichedCandidate, TemporalValidation } from '../types';
 import { parsePlanClockText, clockKey } from './discord-clock';
 import { nowMs, elapsedMs, errorMessage, type UnindexedTraceStep, type TemporalGraphOptions } from './graph-context';
@@ -82,7 +82,7 @@ export async function executeTemporalPlan(
     validateTemporalPlanDependencies(plan);
     const outputs = await Promise.all(plan.steps.map((_, stepIndex) => executeStep(stepIndex)));
     if (isTimeRangePlan(plan)) {
-      const ranges = await enrichedRangesFromPlanOutput(plan, outputs, request, options.implementations);
+      const ranges = await enrichedRangesFromPlanOutput(plan, outputs, request, options);
       trace.push({
         type: 'router',
         name: 'plan_ir_final_range',
@@ -98,7 +98,9 @@ export async function executeTemporalPlan(
       };
     }
 
-    const finalOutput = finalPlanOutput(plan, outputs);
+    const finalOutput = options.features?.compactPlanSteps
+      ? compactPlanOutput(plan, outputs)
+      : finalPlanOutput(plan, outputs);
     if (finalOutput.kind !== 'candidates') {
       throw new Error(`Plan ${plan.label} final output was ${finalOutput.kind}, not candidates.`);
     }
@@ -171,6 +173,15 @@ function validateTemporalPlanDependencies(plan: TemporalPlan): void {
   }
 }
 
+function compactPlanOutput(plan: TemporalPlan, outputs: TemporalPlanStepOutput[]) {
+  // Falling back to an earlier date can silently replace a trailing clock with noon.
+  const output = outputs[plan.finalStep ?? outputs.length - 1];
+  if (output?.kind !== 'candidates') {
+    throw new Error('The final step must produce a dated candidate. Use combine_date_time to attach each clock to its date.');
+  }
+  return output;
+}
+
 function finalPlanOutput(plan: TemporalPlan, outputs: TemporalPlanStepOutput[]): TemporalPlanStepOutput {
   if (plan.finalStep !== null) {
     const output = outputs[plan.finalStep];
@@ -192,7 +203,7 @@ async function enrichedRangesFromPlanOutput(
   plan: TemporalPlan,
   outputs: TemporalPlanStepOutput[],
   request: TemporalParseRequest,
-  implementations: TemporalToolImplementations,
+  options: TemporalGraphOptions,
 ): Promise<PlanRangeResult[]> {
   const startStep = requireRangeStep(plan.startStep ?? null, plan, 'startStep');
   const endStep = requireRangeStep(plan.endStep ?? null, plan, 'endStep');
@@ -206,9 +217,17 @@ async function enrichedRangesFromPlanOutput(
   }
 
   const pairs = pairRangeCandidateOutputs(startOutput.candidates, endOutput.candidates);
+  // A literal Plan-IR clock loses the user's AM/PM marker. Validate each endpoint
+  // against its original clock, even if the model emitted a different meridiem.
+  const parts = options.features?.compactPlanSteps ? parseExplicitDatedTimeRangeParts(request.text) : null;
+  const { implementations } = options;
   return Promise.all(pairs.map(async (pair) => {
-    const startValidationText = rangeEndpointValidationText(plan, startStep, request.text, pair.start);
-    const endValidationText = rangeEndpointValidationText(plan, endStep, request.text, pair.end);
+    const startValidationText = parts
+      ? [parts.dateText, parts.startText, parts.suffixText].join(' ').trim()
+      : rangeEndpointValidationText(plan, startStep, request.text, pair.start);
+    const endValidationText = parts
+      ? [parts.dateText, parts.endText, parts.suffixText].join(' ').trim()
+      : rangeEndpointValidationText(plan, endStep, request.text, pair.end);
     const [start, end] = await Promise.all([
       enrichCandidate(pair.start.candidate, request, implementations, startValidationText),
       enrichCandidate(pair.end.candidate, request, implementations, endValidationText),

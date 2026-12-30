@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { TimeParserAPIClient, TimeParserAPIError } from './api-client';
-import { canUseHostedFallback, parseHostedTime } from './hosted-parser';
+import { canUseHostedFallback, parseHostedTime, prepareHostedAccess, prepareHostedParse, prewarmHostedParser } from './hosted-parser';
+import { api } from '../../convex/_generated/api';
+import { getFunctionName } from 'convex/server';
 import { ConvexError } from 'convex/values';
 
-const fake = vi.hoisted(() => ({ action: vi.fn(), query: vi.fn(), getToken: vi.fn(), setAuth: vi.fn(), invoke: vi.fn(), configured: true }));
+const fake = vi.hoisted(() => ({ action: vi.fn(), mutation: vi.fn(), query: vi.fn(), getToken: vi.fn(), setAuth: vi.fn(), invoke: vi.fn(), configured: true }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: fake.invoke }));
 vi.mock('./hosted-auth', () => ({ getHostedAuthToken: fake.getToken, get hostedConfigured() { return fake.configured; } }));
-vi.mock('convex/browser', () => ({ ConvexHttpClient: class { action = fake.action; query = fake.query; setAuth = fake.setAuth; } }));
+vi.mock('convex/browser', () => ({ ConvexHttpClient: class { action = fake.action; mutation = fake.mutation; query = fake.query; setAuth = fake.setAuth; } }));
 const now = '2026-11-18T21:18:11.689Z';
 beforeEach(() => {
   const storage = new Map<string, string>();
@@ -16,6 +18,30 @@ beforeEach(() => {
   fake.action.mockResolvedValue({ status: 'resolved', epoch: 1795125600, method: 'agent+plan', confidence: 0.9, validation: { passed: true } });
 });
 afterEach(() => vi.unstubAllGlobals());
+
+test('relay warmup is anonymous, bounded across rapid opens and safe with an older deployment', async () => {
+  const nowMs = vi.spyOn(performance, 'now').mockReturnValue(0);
+  const readInstall = vi.spyOn(localStorage, 'getItem');
+  try {
+    fake.configured = false;
+    await prewarmHostedParser();
+    expect(fake.mutation).not.toHaveBeenCalled();
+    fake.configured = true;
+    fake.mutation.mockRejectedValueOnce(new Error('Missing mutation'));
+    await Promise.all([prewarmHostedParser(), prewarmHostedParser()]);
+    expect(fake.mutation).toHaveBeenCalledOnce();
+    expect(getFunctionName(fake.mutation.mock.calls[0][0])).toBe(getFunctionName(api.limits.prewarm));
+    expect(fake.mutation.mock.calls[0][1]).toEqual({});
+    nowMs.mockReturnValue(30_000);
+    await prewarmHostedParser();
+    expect(fake.mutation).toHaveBeenCalledTimes(2);
+    expect(fake.action).not.toHaveBeenCalled();
+    expect(fake.getToken).not.toHaveBeenCalled();
+    expect(readInstall).not.toHaveBeenCalled();
+    expect(fake.query).not.toHaveBeenCalled();
+    expect(fake.setAuth).not.toHaveBeenCalled();
+  } finally { nowMs.mockRestore(); readInstall.mockRestore(); }
+});
 
 test('the native bridge preserves warmup failure metadata and the reference instant', async () => {
   fake.invoke.mockResolvedValue({ ok: false, status: 400, body: { error: 'parse_failed', debug: { endpointWarming: true } } });
@@ -47,6 +73,53 @@ test('only recoverable parse failures qualify for the hosted retry', () => {
   for (const error of [new Error('offline'), new TimeParserAPIError('clarify', 400, 'needs_clarification', undefined, undefined, true), new TimeParserAPIError('failed', 400), new TimeParserAPIError('unavailable', 503, undefined, undefined, undefined, true)]) {
     expect(canUseHostedFallback(error)).toBe(false);
   }
+});
+
+test('guest preparation only checks availability, then the eligible request uses it once', async () => {
+  const readInstall = vi.spyOn(localStorage, 'getItem');
+  fake.getToken.mockResolvedValueOnce(null);
+  const { signal } = new AbortController();
+  const access = prepareHostedAccess(signal);
+  await access;
+  expect(fake.query).not.toHaveBeenCalled();
+  const preparation = prepareHostedParse(signal, access);
+  await preparation;
+  expect(fake.getToken).toHaveBeenCalledOnce();
+  expect(fake.query).toHaveBeenCalledWith(api.limits.guestFallbackEnabled, {});
+  expect(readInstall).not.toHaveBeenCalled();
+  expect(fake.action).not.toHaveBeenCalled();
+  await parseHostedTime('easter', 'UTC', now, 'id', signal, preparation);
+  expect(fake.getToken).toHaveBeenCalledOnce();
+  expect(fake.query).toHaveBeenCalledOnce();
+  expect(readInstall).toHaveBeenCalledOnce();
+  expect(fake.action).toHaveBeenCalledOnce();
+});
+
+test('unused preparation handles a sign-in failure without failing local parsing or sending guest data', async () => {
+  fake.getToken.mockRejectedValueOnce(new Error('offline'));
+  const { signal } = new AbortController();
+  const preparation = prepareHostedParse(signal);
+  await preparation;
+  expect(fake.action).not.toHaveBeenCalled();
+  await expect(parseHostedTime('easter', 'UTC', now, 'id', signal, preparation)).rejects.toMatchObject({ code: 'sign_in_required' });
+  expect(fake.query).not.toHaveBeenCalled();
+  expect(fake.action).not.toHaveBeenCalled();
+});
+
+test('abandoned guest preparation cannot send text or allocate an install ID', async () => {
+  const readInstall = vi.spyOn(localStorage, 'getItem');
+  const controller = new AbortController();
+  let resolveAvailability!: (enabled: boolean) => void;
+  const availability = new Promise<boolean>(resolve => { resolveAvailability = resolve; });
+  fake.getToken.mockResolvedValueOnce(null);
+  fake.query.mockReturnValueOnce(availability);
+  const preparation = prepareHostedParse(controller.signal);
+  await vi.waitFor(() => expect(fake.query).toHaveBeenCalledOnce());
+  controller.abort();
+  resolveAvailability(true);
+  await expect(parseHostedTime('easter', 'UTC', now, 'id', controller.signal, preparation)).rejects.toMatchObject({ name: 'AbortError' });
+  expect(readInstall).not.toHaveBeenCalled();
+  expect(fake.action).not.toHaveBeenCalled();
 });
 
 test('signed-out users replace an invalid install ID and reuse the replacement', async () => {

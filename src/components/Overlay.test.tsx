@@ -6,13 +6,19 @@ import { Overlay } from './Overlay';
 import { TimeParserAPIError } from '../lib/api-client';
 import { invoke } from '@tauri-apps/api/core';
 import { readText } from '@tauri-apps/plugin-clipboard-manager';
-const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), authStatus: vi.fn(), endpointStatus: vi.fn(), eligible: true, developer: true }));
+const fake = vi.hoisted(() => ({ parse: vi.fn(), hosted: vi.fn(), access: vi.fn(), prepare: vi.fn(), prewarm: vi.fn(), authStatus: vi.fn(), endpointStatus: vi.fn(), eligible: true, developer: true }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => ({ auto_load_clipboard: false })) }));
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ label: 'test', setFocus: vi.fn() }), LogicalSize: class {}, PhysicalPosition: class {}, currentMonitor: vi.fn() }));
 vi.mock('@tauri-apps/plugin-clipboard-manager', () => ({ readText: vi.fn(), writeText: vi.fn() }));
 vi.mock('@tauri-apps/plugin-notification', () => ({ sendNotification: vi.fn() }));
 vi.mock('../lib/stats', () => ({ initStats: vi.fn(), getFormatStats: vi.fn(async () => []), getMostUsedFormatIndex: () => 0, incrementFormatUsage: vi.fn() }));
-vi.mock('../lib/hosted-parser', () => ({ canUseHostedFallback: (error: unknown) => fake.eligible && !(error && typeof error === 'object' && 'code' in error && error.code === 'needs_clarification'), parseHostedTime: fake.hosted }));
+vi.mock('../lib/hosted-parser', () => ({
+  canUseHostedFallback: (error: unknown) => fake.eligible && !(error && typeof error === 'object' && 'code' in error && error.code === 'needs_clarification'),
+  parseHostedTime: fake.hosted,
+  prepareHostedAccess: fake.access,
+  prepareHostedParse: fake.prepare,
+  prewarmHostedParser: fake.prewarm,
+}));
 vi.mock('../lib/hosted-auth', () => ({ getHostedAuthStatus: fake.authStatus, hostedConfigured: true }));
 vi.mock('../lib/developerSettings', () => ({ get DEVELOPER_SETTINGS() { return fake.developer; } }));
 vi.mock('./HostedAccount', () => ({ HostedAccount: () => <section aria-label="Account">Browser approval</section> }));
@@ -26,7 +32,7 @@ beforeEach(() => {
   vi.clearAllMocks(); fake.eligible = true; fake.developer = true;
   fake.authStatus.mockResolvedValue({ phase: 'signed_in' });
   fake.endpointStatus.mockResolvedValue({ warmupEnabled: true, state: 'warming' });
-  vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: false });
+  vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: false, use_llm_parsing: true });
   vi.mocked(readText).mockResolvedValue('');
   vi.useFakeTimers(); vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
@@ -34,8 +40,8 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); container.remove(); vi.useRealTimers(); });
 
-async function renderOverlay() {
-  await act(async () => root.render(<Overlay openToken={0} onClose={() => {}} />));
+async function renderOverlay(openToken = 0) {
+  await act(async () => root.render(<Overlay openToken={openToken} onClose={() => {}} />));
   const input = container.querySelector('textarea')!;
   const type = (text: string) => act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text);
@@ -43,6 +49,119 @@ async function renderOverlay() {
   });
   return { input, type };
 }
+
+it('warms the relay only on a real open with cloud parsing enabled, without awaiting it', async () => {
+  fake.prewarm.mockReturnValue(new Promise(() => {}));
+  await renderOverlay();
+  expect(fake.prewarm).not.toHaveBeenCalled();
+  vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: true, use_llm_parsing: true });
+  vi.mocked(readText).mockResolvedValue('Synthetic clipboard prose');
+  await renderOverlay(1);
+  expect(fake.prewarm.mock.calls).toEqual([[]]);
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(fake.parse).toHaveBeenCalledOnce();
+  expect(fake.hosted).not.toHaveBeenCalled();
+  vi.mocked(invoke).mockResolvedValue({ use_llm_parsing: false });
+  await renderOverlay(2);
+  vi.mocked(invoke).mockRejectedValue(new Error('settings unavailable'));
+  await renderOverlay(3);
+  expect(fake.prewarm).toHaveBeenCalledOnce();
+  expect(fake.prepare).not.toHaveBeenCalled();
+});
+
+it('keeps the relay idle if settings lack a cloud preference or an earlier open resolves late', async () => {
+  let finish!: (settings: unknown) => void;
+  vi.mocked(invoke).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await renderOverlay(1);
+  vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: false });
+  const { type } = await renderOverlay(2);
+  await act(async () => finish({ use_llm_parsing: true }));
+  await type('easter');
+  await act(async () => vi.advanceTimersByTimeAsync(1500));
+  expect(fake.parse).toHaveBeenCalledOnce();
+  expect(fake.prewarm).not.toHaveBeenCalled();
+  expect(fake.prepare).not.toHaveBeenCalled();
+  expect(fake.hosted).not.toHaveBeenCalled();
+});
+
+it('prepares access during the local parse and defers the expression until idle', async () => {
+  const access = Promise.resolve({ token: null });
+  fake.access.mockReturnValueOnce(access);
+  const prepared = Promise.resolve({});
+  fake.prepare.mockReturnValueOnce(prepared);
+  fake.parse.mockImplementationOnce(() => new Promise((_, reject) => setTimeout(() => reject(new Error('warming')), 400)));
+  fake.hosted.mockImplementation(() => new Promise(() => {}));
+  const { type } = await renderOverlay();
+  await type('easter');
+  await act(async () => vi.advanceTimersByTimeAsync(300));
+  expect(fake.access.mock.calls).toEqual([[expect.any(AbortSignal)]]);
+  expect(fake.prepare).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(400));
+  expect(fake.prepare.mock.calls).toEqual([[fake.access.mock.calls[0][0], access]]);
+  expect(fake.hosted).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(300));
+  expect(fake.hosted).toHaveBeenCalledOnce();
+  expect(fake.hosted.mock.calls[0][5]).toBe(prepared);
+});
+
+it('does not check guest availability when the local parser succeeds', async () => {
+  fake.parse.mockResolvedValueOnce({ epoch: 1795125600, method: 'deterministic', confidence: 1, suggestedFormatIndex: 0 });
+  const { type } = await renderOverlay();
+  await type('5pm');
+  await act(async () => vi.advanceTimersByTimeAsync(1200));
+  expect(fake.access).toHaveBeenCalledOnce();
+  expect(fake.prepare).not.toHaveBeenCalled();
+  expect(fake.hosted).not.toHaveBeenCalled();
+});
+
+it.each([0, 450, 700, 1400])('counts a %i ms local attempt toward the full second of idle input', async localMs => {
+  fake.parse.mockImplementationOnce(() => new Promise((_, reject) => {
+    if (localMs === 0) reject(new Error('warming'));
+    else setTimeout(() => reject(new Error('rejected')), localMs);
+  }));
+  fake.hosted.mockImplementation(() => new Promise(() => {}));
+  const { type } = await renderOverlay();
+  await type('easter');
+  await act(async () => vi.advanceTimersByTimeAsync(Math.max(1000, 300 + localMs) - 1));
+  expect(fake.hosted).not.toHaveBeenCalled();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(fake.hosted).toHaveBeenCalledOnce();
+});
+
+it('ignores buffered movement on first mount and stationary picker motion after Escape', async () => {
+  fake.parse.mockResolvedValueOnce({
+    epoch: 1780000000, method: 'deterministic', confidence: 1, suggestedFormatIndex: 6,
+    debug: { serverValidated: true },
+  });
+  const { type } = await renderOverlay();
+  await type('<t:1780000000:R>');
+  await act(async () => vi.advanceTimersByTimeAsync(500));
+  const selected = () => container.querySelector('.row.selected .format-code')?.textContent;
+  expect(selected()).toBe('<t:1780000000:R>');
+  const move = (selector: string, screenX: number, movementX: number, timeStamp = performance.now()) => act(async () => {
+    const event = new MouseEvent('mousemove', { bubbles: true, screenX, screenY: 211 });
+    Object.defineProperties(event, {
+      movementX: { value: movementX }, movementY: { value: 0 }, timeStamp: { value: timeStamp },
+    });
+    container.querySelector(selector)!.dispatchEvent(event);
+  });
+  await move('.row .preview', 470, 15, 1);
+  expect(selected()).toBe('<t:1780000000:R>');
+  await act(async () => container.querySelector<HTMLButtonElement>('.calendar-button')!.click());
+  await move('#manual-date', 440, 0);
+  await act(async () => {
+    container.querySelector('#manual-date')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  await move('.row .preview', 440, -200);
+  expect(selected()).toBe('<t:1780000000:R>');
+  // WebKit reports a zero-delta layout event before the real move at the same position.
+  await move('.row .preview', 441, 0);
+  expect(selected()).toBe('<t:1780000000:R>');
+  await move('.row .preview', 441, 1);
+  expect(selected()).toBe('<t:1780000000:d>');
+  await move('.row:nth-child(2) .preview', 442, 1);
+  expect(selected()).toBe('<t:1780000000:D>');
+});
 
 it('shows fallback progress through a slow request and removes warmup messaging after success', async () => {
   let complete!: (value: unknown) => void;
@@ -118,6 +237,8 @@ it('discards superseded input before starting cloud work', async () => {
   const { type } = await renderOverlay();
   await type('5pms'); await act(async () => vi.advanceTimersByTimeAsync(350));
   await type('6pms'); await act(async () => vi.advanceTimersByTimeAsync(650));
+  expect(fake.prepare.mock.calls[0][0].aborted).toBe(true);
+  expect(fake.prepare.mock.calls[1][0].aborted).toBe(false);
   expect(fake.hosted).not.toHaveBeenCalled();
   await act(async () => vi.advanceTimersByTimeAsync(400));
   expect(fake.hosted).toHaveBeenCalledOnce(); expect(fake.hosted.mock.calls[0][0]).toBe('6pms');
@@ -143,7 +264,7 @@ it('does not read the clipboard when its saved preference cannot be loaded', asy
   expect(readText).not.toHaveBeenCalled();
 });
 it('requires an explicit action before sending auto-loaded clipboard text to the relay', async () => {
-  vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: true });
+  vi.mocked(invoke).mockResolvedValue({ auto_load_clipboard: true, use_llm_parsing: true });
   vi.mocked(readText).mockResolvedValue('Synthetic clipboard prose');
   fake.hosted.mockResolvedValue({ epoch: 1795125600, method: 'agent+plan', confidence: 1, suggestedFormatIndex: 0, debug: { serverValidated: true } });
   await renderOverlay();

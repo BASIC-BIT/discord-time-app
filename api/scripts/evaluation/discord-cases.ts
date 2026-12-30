@@ -11,6 +11,15 @@ export function discordReferenceCases(): TemporalEvalCase[] {
       expectedRouteReason: 'standalone_timestamp',
     },
     {
+      id: 'discord-reference-signed-hour',
+      text: '<t:1798794000:F> + 1 hour',
+      category: 'discord-reference-routing',
+      required: false,
+      expected: { status: 'resolved', epoch: 1798797600, suggestedFormatIndex: 5 },
+      expectedRoute: 'model',
+      expectedRouteReason: 'semantic_residue_requires_model',
+    },
+    {
       id: 'discord-reference-shift-suffix',
       text: '<t:1785643200:t> 1 hour later',
       category: 'discord-reference-routing',

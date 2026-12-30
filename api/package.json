@@ -11,7 +11,7 @@
     "test:cancellation": "tsx scripts/temporal-cancellation-smoke.ts",
     "test:warmup": "tsx scripts/temporal-warmup-smoke.ts && tsx scripts/temporal-warmup-fallback-smoke.ts",
     "test:sidecar": "tsx scripts/temporal-warmup-fallback-smoke.ts --sidecar",
-    "test:temporal": "tsx scripts/temporal-smoke.ts",
+    "test:temporal": "tsx scripts/temporal-smoke.ts && tsx scripts/temporal-planner-smoke.ts",
     "test:reference-routing": "tsx scripts/discord-reference-routing-eval.ts",
     "test:database": "tsx scripts/database-smoke.ts",
     "test:temporal:live": "tsx scripts/temporal-live-smoke.ts",

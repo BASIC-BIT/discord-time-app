@@ -1,7 +1,7 @@
 'use node';
 
 import { v, ConvexError, type Infer } from 'convex/values';
-import { action, type ActionCtx } from './_generated/server';
+import { action, internalAction, type ActionCtx } from './_generated/server';
 import { internal } from './_generated/api';
 import { admitWithConflictRetries } from './admission';
 import { parseTemporalExpression } from '../api/src/temporal/index';
@@ -17,10 +17,30 @@ const GUEST_MAX_PROVIDER_REQUEST_BYTES = 65_536;
 const GUEST_MAX_OUTPUT_TOKENS = 2_048;
 type GuestModelLimit = 'calls' | 'body' | 'output';
 
-export function guestModelFetch(onLimit?: (reason: GuestModelLimit) => void): typeof fetch {
+function guestBody(raw: string, decision: boolean): string {
+  try {
+    const data = JSON.parse(raw);
+    // Decisions has typed answers and does not accept an output token cap.
+    return JSON.stringify(decision ? data : { ...data, max_output_tokens: GUEST_MAX_OUTPUT_TOKENS });
+  } catch {
+    throw new TypeError('Invalid guest model request JSON.');
+  }
+}
+
+function recordResponse(parsed: unknown, onLimit?: (reason: GuestModelLimit) => void, onTier?: (fast: boolean) => void) {
+  if (!parsed || typeof parsed !== 'object') return;
+  const data = parsed as { incomplete_details?: { reason?: string }; service_tier?: string };
+  if (data.incomplete_details?.reason === 'max_output_tokens') onLimit?.('output');
+  if (data.service_tier) onTier?.(data.service_tier === 'fast' || data.service_tier === 'priority');
+}
+
+export function guestModelFetch(onLimit?: (reason: GuestModelLimit) => void, onTier?: (fast: boolean) => void): typeof fetch {
   let calls = 0;
   return async (input, init) => {
-    if (!String(input).endsWith('/responses')) throw new Error('Guest model requests require the Responses API.');
+    const decision = String(input) === 'https://api.openai.com/v1/decisions';
+    if (!decision && String(input) !== 'https://api.openai.com/v1/responses') {
+      throw new Error('Guest model requests require the Responses API or Decisions API.');
+    }
     const limitExceeded = (reason: GuestModelLimit) => {
       onLimit?.(reason);
       return new Error('Guest model request limit exceeded.');
@@ -28,19 +48,14 @@ export function guestModelFetch(onLimit?: (reason: GuestModelLimit) => void): ty
     if (typeof init?.body !== 'string') throw new TypeError('Unsupported guest model request body.');
     if (++calls > GUEST_MAX_MODEL_REQUESTS) throw limitExceeded('calls');
     if (init.body.length > GUEST_MAX_PROVIDER_REQUEST_BYTES) throw limitExceeded('body');
-    let body: string;
-    try {
-      body = JSON.stringify({ ...JSON.parse(init.body), max_output_tokens: GUEST_MAX_OUTPUT_TOKENS });
-    } catch {
-      throw new TypeError('Invalid guest model request JSON.');
-    }
+    const body = guestBody(init.body, decision);
     if (new TextEncoder().encode(body).length > GUEST_MAX_PROVIDER_REQUEST_BYTES) throw limitExceeded('body');
     const headers = new Headers(init.headers);
     headers.delete('content-length');
     const response = await fetch(input, { ...init, headers, body });
-    if (response.ok) {
+    if (!decision && response.ok) {
       const parsed = await response.clone().json().catch(() => null);
-      if (parsed?.incomplete_details?.reason === 'max_output_tokens') onLimit?.('output');
+      recordResponse(parsed, onLimit, onTier);
     }
     return response;
   };
@@ -228,18 +243,48 @@ function shouldReportLimit(result: TemporalParseResponse) {
   return result.status !== 'needs_clarification' && (result.status !== 'resolved' || !result.validation.passed);
 }
 
+function modelTimings(result: TemporalParseResponse | undefined) {
+  // Log durations only. The trace also contains the request and private model output.
+  if (!result?.debug?.trace) return {};
+  const timings = { planningMs: 0, verificationMs: 0, planAttempts: 0, decisionMs: 0, decisionAccepted: false };
+  for (const step of result.debug.trace) {
+    if (step.name === 'plan_ir_planner') {
+      timings.planningMs += step.durationMs ?? 0;
+      timings.planAttempts++;
+    }
+    if (step.name === 'plan_ir_final_validation') timings.verificationMs += step.durationMs ?? 0;
+    if (step.name === 'plan_ir_decision') {
+      timings.decisionMs += step.durationMs ?? 0;
+      timings.decisionAccepted = (step.output as { accepted?: boolean })?.accepted === true;
+    }
+  }
+  return timings;
+}
+
+// Load this same Node module on overlay open. No model, admission, identity or database access.
+export const warm = internalAction({
+  args: {},
+  returns: v.null(),
+  handler: () => null,
+});
+
 export const parse = action({
   args: parseArgs.fields,
   returns: publicResponse,
   handler: async (ctx, args): Promise<Infer<typeof publicResponse>> => {
+    const handlerStarted = Date.now();
     const identity = await ctx.auth.getUserIdentity();
     const { apiKey, installId, eligibleForGuestFallback } = validateRequest(args, !identity);
+    const admissionStarted = Date.now();
     const { guest, admission } = await admitParse(ctx, !identity, installId, eligibleForGuestFallback);
     const started = Date.now();
+    const compactPlanSteps = process.env.TEMPORAL_COMPACT_PLAN_STEPS === 'true';
+    const fastServiceTier = process.env.TEMPORAL_FAST_SERVICE_TIER === 'true';
+    const decisionVerifier = process.env.TEMPORAL_DECISION_VERIFIER === 'true';
     const deadline = AbortSignal.timeout(30_000);
     let result: TemporalParseResponse | undefined;
     const usage = usageTracker();
-    const guard: { limit?: GuestModelLimit } = {};
+    const guard: { limit?: GuestModelLimit; fastResponses: number; otherResponses: number } = { fastResponses: 0, otherResponses: 0 };
     const guestLimitError = () => new ConvexError({
       code: 'guest_model_limit',
       message: guard.limit === 'output'
@@ -253,8 +298,11 @@ export const parse = action({
         text: args.text, timeZone: args.tz, referenceInstant: args.now,
         requestId: args.requestId, openaiApiKey: apiKey,
         openaiModel: MODEL, openaiReasoningEffort: 'low',
-        ...(guest ? { openaiFetch: guestModelFetch(reason => { guard.limit = reason; }) } : {}),
-        features: { planIr: true, deterministicPreflight: false, discordReferenceRouting: true },
+        ...(guest ? { maxModelRequests: GUEST_MAX_MODEL_REQUESTS, openaiFetch: guestModelFetch(
+          reason => { guard.limit = reason; },
+          fast => { if (fast) guard.fastResponses++; else guard.otherResponses++; },
+        ) } : {}),
+        features: { planIr: true, deterministicPreflight: false, discordReferenceRouting: true, compactPlanSteps, fastServiceTier, decisionVerifier },
         signal: deadline,
         deadlineMs: started + 30_000,
         onModelUsage: usage.record,
@@ -272,7 +320,9 @@ export const parse = action({
       const { usageComplete, ...tokens } = usage.totals(result);
       if (guest) {
         console.info('Guest smart parse', {
-          status, durationMs: Date.now() - started, ...tokens, limit: guard.limit,
+          status, durationMs: Date.now() - started, ...tokens, ...guard,
+          beforeAdmissionMs: admissionStarted - handlerStarted, admissionMs: started - admissionStarted,
+          compactPlanSteps, fastServiceTier, decisionVerifier, ...modelTimings(result),
           monthlyRemaining: admission?.remainingGuestRequests, usageComplete,
         });
       }

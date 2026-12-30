@@ -1,13 +1,14 @@
 import { SystemMessage, HumanMessage, AIMessage } from '@langchain/core/messages';
-import * as z from 'zod';
 import { collectTemporalAgentContext } from '../deterministic';
-import { TemporalPlanSchema, TemporalPlanPlannerSchema, type TemporalPlanPlannerOutput, type TemporalPlan } from '../plan-ir';
+import { expandPlanStep, TemporalPlanPlannerSchema, type TemporalPlanPlannerOutput, type TemporalPlan } from '../plan-ir';
+import { createPlanModels, validatePlanOffset } from './openai-plan';
 import type { TemporalParseRequest, TemporalParseResponse, TemporalAgentTraceStep, TemporalMethod } from '../types';
 import { contentChars } from './agent';
 import { planIrSystemPrompt } from './agent-prompts';
 import { groundBareClockPlanClarification, runPlanIrAmbiguityPolicy } from './ambiguity';
 import { parsePredictedPlanIr } from './endpoint-contract';
 import { validateFinalAnswer, responseFromRejectedFinalValidation } from './final-validation';
+import { checkedShift, verifyCheckedShift } from './decision-verifier';
 import {
   nowMs,
   elapsedMs,
@@ -23,7 +24,6 @@ import {
 import {
   attachModelUsageDebug,
   createLangfuseHandler,
-  createChatModel,
   getLangfuseTraceId,
   modelUsageFromUnknown,
   summarizeValue,
@@ -42,16 +42,6 @@ import {
 import { responseFromEnrichedCandidate } from './response';
 import { applySemanticConsistencyGateIfConfigured } from './semantic-consistency';
 
-const OpenAiTemporalPlanSchema = TemporalPlanSchema.extend({
-  kind: z.enum(['instant', 'time_range']).nullable(),
-  presentationFormat: TemporalPlanSchema.shape.presentationFormat.unwrap(),
-  startStep: z.number().int().min(0).nullable(),
-  endStep: z.number().int().min(0).nullable(),
-});
-const OpenAiTemporalPlanPlannerSchema = TemporalPlanPlannerSchema.extend({
-  plans: z.array(OpenAiTemporalPlanSchema).max(10),
-});
-
 export async function runPlanIrPath(
   request: TemporalParseRequest,
   options: TemporalGraphOptions,
@@ -59,6 +49,12 @@ export async function runPlanIrPath(
   const startedAt = nowMs();
   const first = await runPlanIrAttempt(request, options);
   if (!first.debug?.trace || !isRepairablePlanAttempt(first, options)) return first;
+  // Reserve both a plan and a verifier only when the caller caps requests.
+  // The guest transport counts attempts even if their responses are lost.
+  if (options.maxModelRequests !== undefined && (first.debug.modelCalls ?? 0) + 2 > options.maxModelRequests) {
+    first.debug.trace.push({ index: first.debug.trace.length + 1, type: 'router', name: 'plan_ir_repair_skipped', output: { reason: 'insufficient_call_budget' } });
+    return first;
+  }
 
   // Retry concrete plan errors once, including contradictions found by final validation.
   const feedback = JSON.stringify({
@@ -151,9 +147,10 @@ async function runPlanIrAttempt(
   const agentContext = collectTemporalAgentContext(request);
   const langfuseHandler = await createLangfuseHandler(options, request);
   const callbacks = langfuseHandler === null ? undefined : [langfuseHandler];
-  const model = createChatModel(options.openaiApiKey, modelName, reasoningEffort, options.onModelUsage, options.openaiFetch);
-  const planner = model.withStructuredOutput(OpenAiTemporalPlanPlannerSchema, { includeRaw: true });
-  const system = planIrSystemPrompt(request, agentContext);
+  const { planner, verifier, compactSteps, decisions, traceOptions } = createPlanModels(
+    options, options.openaiApiKey, modelName, reasoningEffort, repairFeedback !== undefined,
+  );
+  const system = planIrSystemPrompt(request, agentContext, compactSteps);
   const human = JSON.stringify({ text: request.text, calendarContext: request.calendarContext });
   let modelCalls = 1;
   let inputTokens = 0;
@@ -196,6 +193,7 @@ async function runPlanIrAttempt(
     plans: structuredPlanResult.plans.map((plan) => ({
       ...plan,
       kind: plan.kind ?? undefined,
+      steps: plan.steps.map(expandPlanStep),
     })),
   });
   const rawMessage = raw as AIMessage;
@@ -210,6 +208,7 @@ async function runPlanIrAttempt(
     durationMs: elapsedMs(llmStartedAt),
     input: {
       messageCount: plannerMessages.length,
+      ...traceOptions,
       systemPromptChars: system.length,
       totalMessageChars: plannerMessages.reduce((total, message) => total + contentChars(message.content), 0),
     },
@@ -256,21 +255,41 @@ async function runPlanIrAttempt(
   const { candidate: selected, count } = result;
   return validatePlannedCandidate();
 
+  async function checkSimpleShift(offsetMatched: boolean, recordUsage: NonNullable<TemporalGraphOptions['onModelUsage']>) {
+    if (!decisions || count !== 1 || plans.length !== 1 || repairFeedback !== undefined) return;
+    const program = checkedShift(request, selected.plan, selected.enriched, offsetMatched);
+    if (!program) return;
+    return verifyCheckedShift(request.text, program, options, trace, usage => {
+      recordUsage(usage);
+      options.onModelUsage?.(usage);
+    });
+  }
+
   async function validatePlannedCandidate(): Promise<TemporalParseResponse> {
+    const offset = compactSteps || decisions ? validatePlanOffset(request, selected.enriched.candidate, trace) : undefined;
+    if (offset?.matched === false) {
+      const response = responseFromFailedPlanIr(offset.reason, trace, count, toolPasses, 1, getLangfuseTraceId(langfuseHandler));
+      attachPlanDebug(response);
+      return response;
+    }
     const finalValidationStartedAt = nowMs();
-    const finalValidation = await validateFinalAnswer(
-      model,
+    const recordUsage: NonNullable<TemporalGraphOptions['onModelUsage']> = usage => {
+      modelCalls += 1;
+      inputTokens += usage?.inputTokens ?? 0;
+      outputTokens += usage?.outputTokens ?? 0;
+    };
+    const decision = await checkSimpleShift(offset?.matched === true, recordUsage);
+    const finalValidation = decision ?? await validateFinalAnswer(
+      verifier,
       request,
       selected.enriched,
       selected.plan.rationale,
       trace,
       callbacks,
       options.signal,
-      (validationUsage) => {
-        modelCalls += 1;
-        inputTokens += validationUsage.inputTokens;
-        outputTokens += validationUsage.outputTokens;
-      },
+      recordUsage,
+      compactSteps,
+      decisions,
     );
     trace.push({
       index: trace.length + 1,

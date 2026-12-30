@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 
 export interface RowControls {
   isSelected: boolean;
@@ -19,7 +19,7 @@ export function FormatRow({
   isSelected, isTentative = false, onCopyAndClose, onMouseEnter,
 }: FormatRowProps) {
   const [copying, setCopying] = useState(false);
-  const mountedAt = useRef(performance.now());
+  const [mountedAt] = useState(() => performance.now());
 
   const handleClick = async () => {
     if (copying) return; // Prevent double-clicks
@@ -34,7 +34,6 @@ export function FormatRow({
     }
   };
 
-  // Require pointer movement: mounting under a stationary pointer must not select a new format.
   return (
     <div
       className={`row ${isSelected ? 'selected' : ''} ${isTentative ? 'tentative' : ''} ${copying ? 'copying' : ''}`}
@@ -50,9 +49,8 @@ export function FormatRow({
       }}
       onClick={handleClick}
       onMouseMove={event => {
-        // WebKit can replay pre-mount motion with nonzero deltas after layout changes.
-        if (event.timeStamp < mountedAt.current) return;
-        if (event.movementX !== 0 || event.movementY !== 0) onMouseEnter();
+        // A buffered move may predate the row even before the overlay knows the pointer position.
+        if (event.timeStamp >= mountedAt) onMouseEnter();
       }}
       style={{ cursor: 'pointer' }}
     >

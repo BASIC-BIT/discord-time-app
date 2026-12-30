@@ -160,6 +160,9 @@ async function executeTransformStep(
   preserveShiftClockPrecision: boolean,
 ): Promise<TemporalPlanStepOutput> {
   const baseStep = requirePlanNumber(step.baseStep, step, 'baseStep');
+  if (options.features?.compactPlanSteps && step.time !== null && step.timeStep !== null) {
+    throw new Error(`${step.operation} must use one clock source. Provide timeStep or time, never both.`);
+  }
   const calendarContext = await calendarContextForPlanStep(step, executeStep, request, options.implementations);
   const [base, times] = await Promise.all([
     candidateOutputsFromPlanStep(baseStep, executeStep),

@@ -13,6 +13,7 @@ import {
 } from '../../lib/api-client';
 import { loadClipboardText } from '../../lib/clipboard';
 import { formatDiscordRange, formats } from '../../lib/formats';
+import { prewarmHostedParser } from '../../lib/hosted-parser';
 import { seedManualDraft, type ManualDraft, type InstantChoice } from '../../lib/manualDateTime';
 import { getUserTimezone } from '../../lib/prompt';
 import { initStats, getFormatStats, getMostUsedFormatIndex, incrementFormatUsage } from '../../lib/stats';
@@ -33,7 +34,7 @@ import { useOverlayWindow } from './window';
 const LOCAL_FALLBACK_CONFIDENCE = 0.65;
 
 interface AppSettings {
-  use_llm_parsing?: boolean;
+  use_llm_parsing: boolean;
   auto_load_clipboard: boolean;
   deterministic_preflight: boolean;
   discord_reference_routing: boolean;
@@ -79,8 +80,10 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
   const restoreOpenerRef = useRef(false);
   const focusResultRef = useRef(false);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const pointer = useRef({ x: NaN, y: NaN, moved: false });
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const debounceTimeoutRef = useRef<number | null>(null);
+  const lastEditAt = useRef(0);
   const abortControllerRef = useRef<AbortController | null>(null);
   const verificationAbortControllerRef = useRef<AbortController | null>(null);
   const copiedEpochRef = useRef<number | null>(null);
@@ -135,7 +138,12 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
     let disposed = false;
     setUseLlmParsing(false);
     const settingsPromise = invoke<AppSettings>('get_settings').then(settings => {
-      if (!disposed) setUseLlmParsing(settings.use_llm_parsing !== false);
+      if (!disposed) {
+        const enabled = settings.use_llm_parsing === true;
+        setUseLlmParsing(enabled);
+        // Token zero is the initial hidden webview, before the first show-overlay-view event.
+        if (openToken > 0 && enabled) void prewarmHostedParser();
+      }
       return settings;
     }, settingsError => {
       console.log('Settings unavailable; cloud fallback and clipboard preload disabled:', settingsError);
@@ -163,6 +171,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
         const clipboardText = await loadClipboardText(autoLoadClipboard, readText);
 
         if (!active()) return;
+        lastEditAt.current = performance.now();
         setInputText(clipboardText);
         setIsClipboardText(Boolean(clipboardText));
         setParseRequest(value => value + 1);
@@ -378,6 +387,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
       // Prefer the supervised parser when available; local chrono is an offline fallback.
       const request = {
         text, timezone, isFromClipboard, active,
+        lastEditAt: lastEditAt.current,
         signal: abortController.signal,
         requestId: crypto.randomUUID(),
         referenceInstant: new Date().toISOString(),
@@ -605,12 +615,27 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
     }
   };
 
+  // WebKit can replay the editor's last move on a remounted row with spurious deltas.
+  // Track actual screen coordinates across both views before the row receives the event.
+  const trackPointer = ({ screenX: x, screenY: y, movementX, movementY }: React.MouseEvent) => {
+    const previous = pointer.current;
+    const hasDelta = movementX !== 0 || movementY !== 0;
+    previous.moved = hasDelta && (x !== previous.x || y !== previous.y);
+    // A recentered window can report new coordinates with zero physical movement.
+    if (hasDelta || draft !== null) {
+      previous.x = x;
+      previous.y = y;
+    }
+  };
+
   const handleRowMouseEnter = (index: number) => {
+    if (!pointer.current.moved) return;
     selectionTouchedRef.current = true;
     setSelectedIndex(index);
   };
 
   const handleInputChange = (newValue: string) => {
+    lastEditAt.current = performance.now();
     invalidateWork();
     ownershipRef.current = 'text';
     setManual(false);
@@ -680,7 +705,7 @@ export function useOverlay({ onClose, openToken }: OverlayProps) {
     confidence, loading, verifying, manual, isClipboardText, endpointWarming, parseProgressMessage,
     hasResolvedResult, isBusy, hasClarification, hasSelectableClarification,
     overlayRef, textareaRef, handleKeyDown, handleInputChange, openEditor, applyManual, cancelEditor, useText,
-    handleCopy, handleRowMouseEnter, handleClarificationAlternative, setSelectedAlternativeIndex,
+    handleCopy, trackPointer, handleRowMouseEnter, handleClarificationAlternative, setSelectedAlternativeIndex,
     dismissSignIn: () => setSignInRequired(false),
     afterSignIn: () => { setSignInRequired(false); setError(null); setParseRequest(value => value + 1); },
     retryParsing: () => { setIsClipboardText(false); setParseRequest(value => value + 1); },

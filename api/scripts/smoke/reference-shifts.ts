@@ -101,6 +101,53 @@ export async function checkRequiredOperands() {
   assert.equal(rejectedWrongExplicitShift.epoch, undefined);
 }
 
+export async function checkSignedReferenceShifts() {
+  const reference = '<t:1798794000:F>';
+  for (const [anchor, suffix, delta, epoch] of [
+    [reference, ' + 1 hour', { hours: 1 }, 1798797600],
+    ['<t:1798797600:F>', ' + 1 hour', { hours: 1 }, 1798801200],
+    [reference, '-30 mins', { minutes: -30 }, 1798792200],
+    ['<t:1772951400:t>', ' + 1 day', { days: 1 }, 1773034200],
+    ['<t:60:F>', ' - 1 minute', { minutes: -1 }, 0],
+    ['<t:253402300739:F>', ' + 1 minute', { minutes: 1 }, 253402300799],
+  ] as const) {
+    const text = anchor + suffix;
+    const result = await executeModelReferenceShift(text, anchor, delta);
+    assert.equal(result.status, 'resolved', text);
+    assert.equal(result.epoch, epoch, text);
+    assert.equal(result.validation.passed, true, text);
+  }
+
+  for (const [anchor, suffix, delta] of [
+    [reference, ' + 1 hour', { hours: -1 }],
+    [reference, ' + 1 hour', { hours: 2 }],
+    [reference, ' + 1 hour', { minutes: 1 }],
+    [reference, ' + 1 hour', { hours: 0 }],
+    [reference, ' + 1 hour and 10 minutes', { hours: 1 }],
+    [reference, ' + 1 hour earlier', { hours: -1 }],
+    [reference, ' - go forward one hour', { hours: 1 }],
+    [reference, ' - about one hour later', { hours: 1 }],
+    [reference, ' + 1.5 hours', { hours: 1 }],
+    [reference, ' - 30 minutes', { minutes: 30 }],
+    ['<t:59:F>', ' - 1 minute', { minutes: -1 }],
+    ['<t:253402300740:F>', ' + 1 minute', { minutes: 1 }],
+  ] as const) {
+    const text = anchor + suffix;
+    const result = await executeModelReferenceShift(text, anchor, delta);
+    assert.equal(result.status, 'failed', text);
+    assert.equal(result.epoch, undefined, text);
+  }
+
+  // A dash followed by a relative endpoint denotes a range, never a forward instant.
+  for (const text of [`${reference} - 1 hour later`, `  ${reference} - 1 hour later  `]) {
+    const instant = await executeModelReferenceShift(text, reference, { hours: 1 });
+    assert.equal(instant.status, 'failed', text);
+    const range = await executeModelReferenceRangeShift(text, reference, reference, 'end', { hours: 1 });
+    assert.equal(range.range?.start.epoch, 1798794000, text);
+    assert.equal(range.range?.end.epoch, 1798797600, text);
+  }
+}
+
 export async function checkShiftValidation() {
   const partiallyParsedCompoundShift = parseTemporalPlanPlannerOutput({
     outcome: 'clarification',

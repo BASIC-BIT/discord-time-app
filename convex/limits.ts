@@ -1,6 +1,6 @@
 import { ConvexError, v } from 'convex/values';
-import { internalMutation, query, type MutationCtx } from './_generated/server';
-import { components } from './_generated/api';
+import { internalMutation, mutation, query, type MutationCtx } from './_generated/server';
+import { components, internal } from './_generated/api';
 import { RateLimiter, MINUTE, DAY } from '@convex-dev/rate-limiter';
 
 export const SHARED_REQUESTS_PER_DAY = 100;
@@ -9,6 +9,7 @@ const GUEST_REQUESTS_PER_DAY = 10_000;
 const GUEST_INSTALL_RETENTION = 2 * DAY;
 
 export const rateLimiter = new RateLimiter(components.rateLimiter, {
+  relayWarmup: { kind: 'token bucket', rate: 2, period: MINUTE, capacity: 1 },
   fallback: { kind: 'token bucket', rate: 10, period: MINUTE, capacity: 3 },
   guestBurst: { kind: 'token bucket', rate: 10, period: MINUTE, capacity: 10 },
   guestInstallDaily: { kind: 'fixed window', rate: GUEST_REQUESTS_PER_INSTALL_PER_DAY, period: DAY, start: 0 },
@@ -22,6 +23,18 @@ function configuredGuestLimit(): number {
   const limit = Number(process.env.GUEST_FALLBACK_MONTHLY_REQUEST_LIMIT);
   return Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 31 * GUEST_REQUESTS_PER_DAY) : 0;
 }
+
+// Check the shared cooldown in the Convex runtime before starting a Node
+// worker. A warmup never debits the caller's parse allowance.
+export const prewarm = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async ctx => {
+    const { ok } = await rateLimiter.limit(ctx, 'relayWarmup');
+    if (ok) await ctx.scheduler.runAfter(0, internal.temporal.warm, {});
+    return null;
+  },
+});
 
 export const guestFallbackEnabled = query({
   args: {},

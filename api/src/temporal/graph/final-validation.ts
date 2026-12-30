@@ -20,6 +20,14 @@ const FinalValidationSchema = z.object({
   missingOrContradictedSignals: z.array(z.string()).default([]),
 });
 
+// Structured output follows field order. Choose the verdict after comparing the facts.
+const EvidenceFirstSchema = z.object({
+  reason: FinalValidationSchema.shape.reason,
+  missingOrContradictedSignals: FinalValidationSchema.shape.missingOrContradictedSignals,
+  confidence: FinalValidationSchema.shape.confidence,
+  accepted: FinalValidationSchema.shape.accepted,
+});
+
 export function onlyFinalizableCandidate(enrichedCandidates: Map<string, EnrichedCandidate>): EnrichedCandidate | null {
   const finalizable = [...enrichedCandidates.values()].filter((candidate) => candidate.finalizable);
   return finalizable.length === 1 ? finalizable[0]! : null;
@@ -118,6 +126,26 @@ export function skippedFinalValidation(finalized: EnrichedCandidate): TemporalFi
   };
 }
 
+function validationFacts(request: TemporalParseRequest, finalized: EnrichedCandidate, compactSteps: boolean) {
+  const referenceLocal = Temporal.Instant.from(request.calendarContext.referenceInstant)
+    .toZonedDateTimeISO(finalized.candidate.timeZone);
+  const candidateLocal = Temporal.Instant.from(finalized.candidate.isoInstant)
+    .toZonedDateTimeISO(finalized.candidate.timeZone);
+  const referenceDate = referenceLocal.toPlainDate();
+  const candidateDate = candidateLocal.toPlainDate();
+  const referenceClock = referenceLocal.toPlainTime();
+  const localClock = candidateLocal.toPlainTime();
+  const clockOrder = Temporal.PlainTime.compare(localClock, referenceClock);
+  const calendarDayOffsetFromReference = referenceDate.until(candidateDate, { largestUnit: 'day' }).days;
+  return {
+    ...finalized.facts, referenceLocalDate: referenceDate.toString(), referenceLocalTime: referenceClock.toString(),
+    localTime: localClock.toString(), utcOffset: candidateLocal.offset, calendarDayOffsetFromReference,
+    localClockComparedToReferenceIgnoringDate: compactSteps
+      ? (clockOrder < 0 ? 'earlier' : clockOrder > 0 ? 'later' : 'same')
+      : undefined,
+  };
+}
+
 export async function validateFinalAnswer(
   model: ChatOpenAI,
   request: TemporalParseRequest,
@@ -127,15 +155,19 @@ export async function validateFinalAnswer(
   callbacks: BaseCallbackHandler[] | undefined,
   signal?: AbortSignal,
   onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void,
+  compactSteps = false,
+  decisionVerifier = false,
 ): Promise<TemporalFinalValidation> {
-  const referenceLocal = Temporal.Instant.from(request.calendarContext.referenceInstant)
-    .toZonedDateTimeISO(finalized.candidate.timeZone);
-  const candidateLocal = Temporal.Instant.from(finalized.candidate.isoInstant)
-    .toZonedDateTimeISO(finalized.candidate.timeZone);
-  const referenceDate = referenceLocal.toPlainDate();
-  const candidateDate = candidateLocal.toPlainDate();
-  const calendarDayOffsetFromReference = referenceDate.until(candidateDate, { largestUnit: 'day' }).days;
-  const validator = model.withStructuredOutput(FinalValidationSchema, { includeRaw: true });
+  const evidenceFirst = compactSteps || decisionVerifier;
+  const validator = model.withStructuredOutput(evidenceFirst ? EvidenceFirstSchema : FinalValidationSchema, { includeRaw: true });
+  // The selected candidate and its facts already appear at the top level. Keep the
+  // operations and alternatives in the verifier input, and the full trace in debug.
+  const agentTrace = compactSteps ? trace.filter(step => step.name !== 'plan_ir_select_candidate') : trace;
+  const verdictRule = evidenceFirst
+    ? `
+- A Discord timestamp can supply an anchor for a requested edit. A new clock on the referenced day replaces the old clock. Check the date, timezone, requested shifts and new clock. Reject unrequested changes or unresolved clock ambiguity.
+- Summarize the comparison in one short sentence. For nested offsets, show the anchor plus signed offsets and their total. List any specific missing or conflicting signals. The final verdict must agree with that evidence.${decisionVerifier ? '\n- Compare weekday qualifiers literally. An abbreviation or spelling correction does not introduce the word "next". Use the ordinary upcoming weekday unless the user actually requests a competing week.' : ''}`
+    : '';
   const { parsed: result, raw } = await validator.invoke([
     new SystemMessage(`You are an independent final validation pass for a temporal parser.
 
@@ -158,16 +190,20 @@ Validation rules:
 - Validate the interpreted meaning, including supported typo corrections, rather than demanding literal preservation of every misspelled character. A contextual spelling correction with no competing temporal meaning is allowed when the rationale explains it. Conflicting AM/PM letters or competing date meanings still require alternatives; a correction cannot discard those meanings. Reject unresolved trailing tokens that materially affect the timestamp.
 - A top-level next-weekday request, including corrected spelling or shorthand, requires clarification between materially different weekday conventions unless the input explicitly selects upcoming, this week, or the week after. A correct weekday alone does not resolve that ambiguity. A next-weekday phrase used only as an internal anchor inside an offset follows the standalone anchor resolver convention instead. Verify the outer offset from that anchor; accepting an opaque compound query is not proof that it used the same week.
 - Do not reject solely because leetspeak is obfuscated. If the input uses a leet/l33t/133t time phrase and the agent explicitly interprets it as the cultural clock phrase 13:37, treat that interpretation as supported.
-- Do not return a corrected timestamp; only accept or reject this exact candidate.`),
+- Do not return a corrected timestamp; only accept or reject this exact candidate.${verdictRule}`),
     new HumanMessage(JSON.stringify({
       originalText: request.text,
       calendarContext: request.calendarContext,
       candidate: finalized.candidate,
-      facts: { ...finalized.facts, referenceLocalDate: referenceDate.toString(), referenceLocalTime: referenceLocal.toPlainTime().toString(), localTime: candidateLocal.toPlainTime().toString(), utcOffset: candidateLocal.offset, calendarDayOffsetFromReference },
+      facts: validationFacts(request, finalized, compactSteps),
       deterministicValidation: finalized.validation,
       agentRationale: rationale,
-      agentTrace: trace,
-    }, (key, value) => key === 'presentationFormat' ? undefined : value)),
+      agentTrace,
+    }, (key, value) => {
+      if (key === 'presentationFormat') return undefined;
+      if (compactSteps && (value === null || key === 'usage' || key === 'durationMs')) return undefined;
+      return value;
+    })),
   ], {
     ...(callbacks === undefined ? {} : { callbacks }),
     ...(signal === undefined ? {} : { signal }),
