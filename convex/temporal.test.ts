@@ -74,7 +74,7 @@ test('anonymous warmup needs no credentials, runs no model and leaves quotas and
   });
 });
 
-test.each(['true', 'false'])('selects the %s compact setting on the relay without lowering verification effort', async setting => {
+test.each([undefined, 'true', 'false', 'invalid'])('selects the %s compact setting on the relay without lowering verification effort', async setting => {
   vi.stubEnv('TEMPORAL_COMPACT_PLAN_STEPS', setting);
   const t = convexTest(schema, modules);
   rateLimiter.register(t);
