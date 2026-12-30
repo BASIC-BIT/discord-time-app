@@ -13,6 +13,8 @@ import {
 const { query, text, options, holidayName, weekday, weekdayAnchor, year, baseStep, time, timeStep,
   timeZoneStep, delta, isoInstant, epochSeconds, timeZone, precision, assumptions } = TemporalPlanStepSchema.shape;
 const calendar = { timeZone, timeZoneStep, precision, assumptions };
+const shift = { operation: z.enum(['shift_datetime']), baseStep: baseStep.unwrap(), delta };
+const compose = { operation: z.enum(['set_clock_time', 'combine_date_time']), baseStep: baseStep.unwrap() };
 const step = z.union([
   z.strictObject({ operation: z.enum(['resolve_calendar_query']), query, ...calendar }),
   z.strictObject({ operation: z.enum(['resolve_weekday_anchor']), weekday, weekdayAnchor, ...calendar }),
@@ -20,8 +22,12 @@ const step = z.union([
   z.strictObject({ operation: z.enum(['resolve_clock_time']), text, query, options, assumptions }),
   z.strictObject({ operation: z.enum(['interpret_clock_phrase']), text, query, time, assumptions }),
   z.strictObject({ operation: z.enum(['resolve_timezone']), text, query, timeZone, assumptions }),
-  z.strictObject({ operation: z.enum(['shift_datetime']), baseStep, delta, time, timeStep, ...calendar }),
-  z.strictObject({ operation: z.enum(['set_clock_time', 'combine_date_time']), baseStep, time, timeStep, ...calendar }),
+  // Keep a literal clock and a clock reference mutually exclusive. Only a shift
+  // can inherit its base clock, represented by a null timeStep.
+  z.strictObject({ ...shift, timeStep, ...calendar }),
+  z.strictObject({ ...shift, time: time.unwrap(), ...calendar }),
+  z.strictObject({ ...compose, timeStep: timeStep.unwrap(), ...calendar }),
+  z.strictObject({ ...compose, time: time.unwrap(), ...calendar }),
   z.strictObject({ operation: z.enum(['propose_candidate']), isoInstant, epochSeconds, ...calendar }),
 ]);
 

@@ -49,15 +49,36 @@ const plan = {
     assumptions: [], presentationFormat: 'F', finalStep: 1, startStep: null, endStep: null,
     steps: [
       { operation: 'resolve_calendar_query', query: '<t:1798794000:F>', ...common },
-      { operation: 'shift_datetime', baseStep: 0, time: null, timeStep: null, ...common,
+      { operation: 'shift_datetime', baseStep: 0, timeStep: null, ...common,
         delta: { years: null, months: null, weeks: null, days: null, hours: 1, minutes: null } },
     ],
   }],
 };
 
+function checkPlannerSchema(payload: string) {
+  const schema = JSON.parse(payload).text.format.schema;
+  const fields = schema.properties.plans.items.properties;
+  assert.deepEqual(Object.keys(fields).slice(-4), ['steps', 'finalStep', 'startStep', 'endStep']);
+  const variants = fields.steps.items.anyOf;
+  assert.ok(Array.isArray(variants));
+  const operations = new Set<string>();
+  for (const { properties, additionalProperties, required } of variants) {
+    assert.equal(additionalProperties, false);
+    assert.deepEqual(required.sort(), Object.keys(properties).sort());
+    assert.ok(!(properties.time && properties.timeStep), 'conflicting clock sources');
+    const ref = properties.operation.$ref;
+    const operation = ref ? schema.$defs[ref.split('/').at(-1)] : properties.operation;
+    for (const name of operation.enum) operations.add(name);
+    if (operation.enum.includes('interpret_clock_phrase')) assert.ok(properties.time);
+    if (operation.enum.includes('resolve_calendar_query')) assert.equal(properties.delta, undefined);
+  }
+  assert.deepEqual([...operations].sort(), [...TemporalPlanStepSchema.shape.operation.options].sort());
+}
+
 test('the shorter Luna plan preserves all operations, independent verification and repair effort', async () => {
   const efforts: string[] = [];
   const phases: string[] = [];
+  const plannerPayloads: string[] = [];
   const result = await parseTemporalExpression({
     ...input, features: { ...input.features, compactPlanSteps: true, fastFirstPlan: true },
     openaiFetch: async (_, init) => {
@@ -73,21 +94,12 @@ test('the shorter Luna plan preserves all operations, independent verification a
           missingOrContradictedSignals: accepted ? [] : ['Check the shift again'] });
       }
       phases.push('plan');
-      assert.deepEqual(Object.keys(fields.plans.items.properties).slice(-4), ['steps', 'finalStep', 'startStep', 'endStep']);
-      const variants = fields.plans.items.properties.steps.items.anyOf;
-      assert.ok(Array.isArray(variants));
-      const operations = variants.flatMap(variant => variant.properties.operation.enum);
-      assert.deepEqual(operations.sort(), [...TemporalPlanStepSchema.shape.operation.options].sort());
-      for (const variant of variants) {
-        assert.equal(variant.additionalProperties, false);
-        assert.deepEqual(variant.required.sort(), Object.keys(variant.properties).sort());
-        if (variant.properties.operation.enum.includes('interpret_clock_phrase')) assert.ok(variant.properties.time);
-        if (variant.properties.operation.enum.includes('resolve_calendar_query')) assert.equal(variant.properties.delta, undefined);
-      }
+      plannerPayloads.push(String(init?.body));
       return providerReply(plan);
     },
   });
   assert.deepEqual(phases, ['plan', 'verify', 'plan', 'verify']);
+  plannerPayloads.forEach(checkPlannerSchema);
   assert.deepEqual(efforts, ['none', 'low', 'low', 'low']);
   assert.equal(result.epoch, 1798797600);
   assert.equal(result.suggestedFormatIndex, 5);
@@ -148,7 +160,7 @@ test('a wrong calendar clock is rejected before verification and its repair is i
       const offset = {
         ...plan.plans[0], presentationFormat: null, steps: [
           { operation: 'resolve_calendar_query', query: repair ? 'today' : 'now', ...common },
-          { operation: 'shift_datetime', baseStep: 0, time: null, timeStep: null, ...common,
+          { operation: 'shift_datetime', baseStep: 0, timeStep: null, ...common,
             delta: { years: null, months: 12, weeks: null, days: null, hours: null, minutes: null } },
         ],
       };
@@ -160,16 +172,75 @@ test('a wrong calendar clock is rejected before verification and its repair is i
   assert.equal(result.debug?.modelCalls, 3);
 });
 
+function weekdayPlans(conflicting: boolean) {
+  const weekday = {
+    ...plan.plans[0], presentationFormat: null, finalStep: 2,
+    label: 'Saturday', rationale: 'Use the interpreted clock with both Saturday dates.',
+    steps: [
+      { ...common, operation: 'resolve_weekday_anchor', weekday: 'saturday', weekdayAnchor: 'next_ambiguous', precision: 'date' },
+      { operation: 'interpret_clock_phrase', text: 'l33t time', query: null, time: { hour: 13, minute: 37 }, assumptions: [] },
+      { ...common, operation: 'combine_date_time', baseStep: 0, timeStep: 1,
+        ...(conflicting ? { time: { hour: 0, minute: 0 } } : {}) },
+    ],
+  };
+  return parseTemporalExpression({
+    ...input, text: 'next saturday at l33t time', referenceInstant: '2026-05-24T12:00:00Z', timeZone: 'America/New_York',
+    features: { ...input.features, compactPlanSteps: true },
+    openaiFetch: async () => providerReply({ outcome: 'clarification', reason: 'Two Saturdays',
+      clarificationQuestion: 'Which Saturday?', plans: [weekday] }),
+  });
+}
+
+test('a dangling clock must be combined on repair instead of displaying date-only noon', async () => {
+  let requests = 0;
+  const result = await parseTemporalExpression({
+    ...input, text: 'tu 5pma', referenceInstant: '2026-06-02T04:50:00Z', timeZone: 'America/New_York',
+    features: { ...input.features, compactPlanSteps: true },
+    openaiFetch: async (_, init) => {
+      const repair = ++requests === 2;
+      if (repair) assert.match(JSON.parse(String(init?.body)).input.at(-1).content, /combine_date_time/);
+      const dates = [
+        { operation: 'resolve_calendar_query', query: 'tomorrow', ...common, precision: 'date' },
+        { operation: 'resolve_weekday_anchor', weekday: 'tuesday', weekdayAnchor: 'next_ambiguous', ...common, precision: 'date' },
+      ];
+      const plans = dates.flatMap(date => ['5 AM', '5 PM'].map(text => ({
+        ...plan.plans[0], presentationFormat: null, label: text, rationale: 'Retain both clock readings.',
+        finalStep: repair ? 2 : null, steps: [
+          date, { operation: 'resolve_clock_time', text, query: null, options: null, assumptions: [] },
+          ...(repair ? [{ operation: 'combine_date_time', baseStep: 0, timeStep: 1, ...common }] : []),
+        ],
+      })));
+      return providerReply({ outcome: 'clarification', reason: 'Multiple readings', clarificationQuestion: 'Which date and clock?', plans });
+    },
+  });
+  assert.equal(requests, 2);
+  assert.equal(result.status, 'needs_clarification');
+  assert.deepEqual(result.clarificationAlternatives?.map(choice => choice.epoch).sort(),
+    [1780390800, 1780434000, 1780477200, 1780520400, 1780995600, 1781038800]);
+});
+
+test('a clock dependency is preserved across both weekday alternatives', async () => {
+  const result = await weekdayPlans(false);
+  assert.equal(result.status, 'needs_clarification');
+  assert.deepEqual(result.clarificationAlternatives?.map(choice => choice.epoch), [1780162620, 1780767420]);
+});
+
+test('a contradictory midnight literal cannot overwrite a clock dependency', async () => {
+  const result = await weekdayPlans(true);
+  assert.notEqual(result.status, 'resolved');
+  assert.ok(!result.clarificationAlternatives?.length);
+});
+
 function overnightPlan(endHour: number) {
   const clock = (hour: number) => ({ ...common, operation: 'combine_date_time', baseStep: 0,
-    time: { hour, minute: 0 }, timeStep: null });
+    time: { hour, minute: 0 } });
   const overnight = {
     ...plan.plans[0], kind: 'time_range', presentationFormat: null, label: 'Overnight', rationale: 'End the next morning.',
     finalStep: null, startStep: 1, endStep: 3,
     steps: [
       { ...common, operation: 'resolve_weekday_anchor', weekday: 'friday', weekdayAnchor: 'upcoming', precision: 'date' },
       clock(23), clock(endHour),
-      { ...common, operation: 'shift_datetime', baseStep: 2, time: null, timeStep: null,
+      { ...common, operation: 'shift_datetime', baseStep: 2, timeStep: null,
         delta: { years: null, months: null, weeks: null, days: 1, hours: null, minutes: null } },
     ],
   };

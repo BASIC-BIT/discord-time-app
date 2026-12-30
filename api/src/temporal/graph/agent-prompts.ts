@@ -74,7 +74,7 @@ export function planIrSystemPrompt(request: TemporalParseRequest, agentContext: 
   const zone = compactSteps ? resolveTimeZone(request) : undefined;
   const resolvedZone = zone?.status === 'resolved' ? zone.candidates[0] : undefined;
   const stepFields = compactSteps
-    ? 'Include only the fields in the schema for the selected operation. Set unused fields in that variant to null.'
+    ? 'Include only fields for the selected operation. Set unused nullable fields to null. Keep each explanation brief. When combining a date and a known numeric clock, prefer a single combine_date_time step with a literal time after the date step. A date and a separate clock alone are incomplete.'
     : 'Every plan step must include every schema field. Set fields that do not apply to null.';
   const boundaryQuery = compactSteps
     ? 'Copy a supported rounding or boundary expression verbatim into resolve_calendar_query.query. The executor accepts "round to nearest half hour" but adding words like "now" or "boundary" breaks its grammar. Never substitute an absolute date.'
@@ -96,7 +96,7 @@ Available plan operations:
 - resolve_timezone: use for explicit timezone text. Reference it from date/time operations with timeZoneStep, or put exact IANA/fixed-offset text directly in timeZone.
 - interpret_clock_phrase: use when the clock phrase is semantic/fuzzy rather than conventional syntax, such as "leet time" or "133t time". You must set time to the interpreted 24-hour clock. It returns ONLY a clock, not a dated timestamp candidate.
 - shift_datetime: apply calendar arithmetic to a prior candidate step. Use baseStep for the anchor. Delta fields are signed: use negative values for past offsets and positive values for future offsets. Use time or timeStep when the final clock is known.
-- Set either timeStep or a literal time, never both. When combining a resolved clock dependency, set timeStep to its index and time=null. Never fill unused time fields with 00:00; that is an actual midnight override, not a placeholder.
+- Set either timeStep or a literal time, never both. When combining a resolved clock dependency, set timeStep to its index${compactSteps ? '. For a shift without a replacement clock, use timeStep=null' : ' and time=null'}. Never fill unused time fields with 00:00; that is an actual midnight override, not a placeholder.
 - set_clock_time: apply a normalized clock time to a prior candidate step.
 - combine_date_time: same semantics as set_clock_time, preferred when combining a date anchor or weekday-anchor candidate set with a separate clock step.
 - A date step can contain multiple candidates and a clock step can contain options. combine_date_time produces their combinations, so preserve independent date and clock ambiguities together rather than selecting one dimension first.

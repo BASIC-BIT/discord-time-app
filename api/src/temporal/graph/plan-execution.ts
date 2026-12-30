@@ -98,7 +98,9 @@ export async function executeTemporalPlan(
       };
     }
 
-    const finalOutput = finalPlanOutput(plan, outputs);
+    const finalOutput = options.features?.compactPlanSteps
+      ? compactPlanOutput(plan, outputs)
+      : finalPlanOutput(plan, outputs);
     if (finalOutput.kind !== 'candidates') {
       throw new Error(`Plan ${plan.label} final output was ${finalOutput.kind}, not candidates.`);
     }
@@ -169,6 +171,15 @@ function validateTemporalPlanDependencies(plan: TemporalPlan): void {
   for (let stepIndex = 0; stepIndex < plan.steps.length; stepIndex += 1) {
     visit(stepIndex);
   }
+}
+
+function compactPlanOutput(plan: TemporalPlan, outputs: TemporalPlanStepOutput[]) {
+  // Falling back to an earlier date can silently replace a trailing clock with noon.
+  const output = outputs[plan.finalStep ?? outputs.length - 1];
+  if (output?.kind !== 'candidates') {
+    throw new Error('The final step must produce a dated candidate. Use combine_date_time to attach each clock to its date.');
+  }
+  return output;
 }
 
 function finalPlanOutput(plan: TemporalPlan, outputs: TemporalPlanStepOutput[]): TemporalPlanStepOutput {
